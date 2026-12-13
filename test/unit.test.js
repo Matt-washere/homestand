@@ -63,3 +63,10 @@ test('adaptive menus: one sound version, one entry per quality, subtitles with c
   assert.equal(m.audio[0].title, 'English, main'); assert.equal(m.subs[0].url, 'http://h/x/s/i.m3u8');
   assert.deepEqual(hls.parseVtt('WEBVTT\nX-TIMESTAMP-MAP=LOCAL:00:00:00.000,MPEGTS:900000\n\n00:01.000 --> 00:02.000 align:left\nHi\n'), [{ s: 11, e: 12, t: 'Hi' }]);
 });
+
+test('stream errors report the provider code, and unrelated numbers are not mistaken for one', () => {
+  assert.match(media.explain('[http @ 1] HTTP error 449 \nhttp://h/live/a/b/1.ts: Server returned 4XX Client Error, but not one of 40{0,1,3,4}'), /too many streams.*449/);
+  assert.ok(media.overLimit('HTTP error 449 Retry With')); assert.ok(!media.overLimit('[hls @ 0000025584290449] failed'));
+  assert.doesNotMatch(media.explain('[hls @ 0000025584290449] Invalid data found'), /provider/);
+  assert.match(media.explain('Server returned 5XX Server Error reply'), /couldn't serve.*5XX/);
+});

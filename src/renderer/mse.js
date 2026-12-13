@@ -158,6 +158,7 @@ class StreamPlayer {
       const q = new URLSearchParams({ start, audio: this.audio, sub: this.sub, quality: this.quality, sdr: this.sdr ? 1 : 0, tc: this.tc ? 1 : 0, hevc: HEVC_OK ? 1 : 0, n: gen });
       const res = await fetch(`${s.base}?${q}`, { signal: ctl.signal });
       if (dead()) return;
+      if (res.status === 429) { this.on.error(await res.text()); return; } // at the limit: retrying would keep us there
       if (!res.ok) { this.retry(start, (await res.text()) || "This stream couldn't be opened."); return; }
       await opened;
       URL.revokeObjectURL(url);

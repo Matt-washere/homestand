@@ -79,18 +79,24 @@ function kill(proc) {
   return new Promise((ok) => { proc.once('close', ok); proc.kill('SIGKILL'); setTimeout(ok, 1500); });
 }
 
+// Codes providers use for "too many streams at once". Asking again straight away only adds to the count.
+const LIMIT = new Set(['429', '449', '458']);
+const httpCode = (err) => { const m = [...String(err || '').matchAll(/(?:HTTP error|Server returned) (\d{3}|[45]XX)/gi)]; const exact = m.find((x) => /^\d+$/.test(x[1])); return (exact || m[0] || [])[1] || ''; };
+const overLimit = (err) => LIMIT.has(httpCode(err));
 function explain(err) {
   const t = redact(err || '');
-  if (/40[13]|Forbidden|Unauthorized/i.test(t)) return 'The provider refused this stream. Your login may be expired, or too many devices are watching.';
-  if (/4(29|49|58)|5\d\d|Server returned 5/i.test(t)) return "The provider couldn't serve this stream. It may be down, or your connection limit is in use.";
-  if (/404|Not Found/i.test(t)) return "The provider says this stream doesn't exist any more.";
+  const code = httpCode(err);
+  if (LIMIT.has(code)) return `Your provider says too many streams are open on your account (error ${code}). Stop any other devices, wait a minute, then try again.`;
+  if (code === '401' || code === '403') return `Your provider refused this stream (error ${code}). Your subscription may have ended, or too many devices may be watching.`;
+  if (code === '404') return "Your provider says this stream doesn't exist any more (error 404).";
+  if (code) return `Your provider couldn't serve this stream (error ${code}). It may be down for now.`;
   if (/timed out|timeout|refused|resolve|I\/O error|Error number|End of file/i.test(t)) return "The stream didn't respond. It may be offline right now.";
   return "This stream couldn't be opened.";
 }
 
 function probe(s, live) {
   return new Promise((ok, bad) => {
-    const args = ['-v', 'error', ...inputArgs(s, false), ...(live ? ['-analyzeduration', '1500000', '-probesize', '3000000'] : []),
+    const args = ['-v', 'warning', ...inputArgs(s, false), ...(live ? ['-analyzeduration', '1500000', '-probesize', '3000000'] : []),
       '-show_streams', '-show_format', '-of', 'json', s.url];
     const p = spawn(tool('ffprobe'), args, { windowsHide: true });
     s.proc = p;
@@ -169,7 +175,7 @@ function buildArgs(s, o) {
   const sub = menu ? null : info.subs.find((x) => x.index === o.sub);
   const burn = sub && sub.type === 'image';
   const convert = !!(v && v.hdr && o.sdr); // HDR picture, ordinary screen
-  const a = ['-hide_banner', '-loglevel', 'error', '-nostdin', ...(convert && hasPlacebo() ? ['-init_hw_device', 'vulkan'] : []), ...(menu ? [] : inputArgs(s, live))];
+  const a = ['-hide_banner', '-loglevel', 'warning', '-nostdin', ...(convert && hasPlacebo() ? ['-init_hw_device', 'vulkan'] : []), ...(menu ? [] : inputArgs(s, live))];
   if (convert && !menu) a.push('-hwaccel', 'd3d11va');
   if (live) a.push('-fflags', '+genpts+discardcorrupt', '-analyzeduration', '1000000', '-probesize', '2000000');
   const from = o.start > 0 ? ['-ss', o.start.toFixed(3)] : [];
@@ -255,7 +261,7 @@ async function serve(req, res) {
   });
   p.on('close', (code) => {
     if (code && err && process.env.HOMESTAND_DEBUG) console.error(redact(err));
-    if (!sent && !res.headersSent) { known.delete(s.ref.id); res.writeHead(502, cors); res.end(explain(err)); }
+    if (!sent && !res.headersSent) { known.delete(s.ref.id); res.writeHead(overLimit(err) ? 429 : 502, cors); res.end(explain(err)); }
     else res.end();
   });
   if (text) {
@@ -286,4 +292,4 @@ async function close() {
 }
 function stopNow() { if (cur && cur.proc) cur.proc.kill('SIGKILL'); cur = null; }
 
-module.exports = { subtitle, start, open, close, stopNow, check, readCues, buildArgs, setSubs: (f) => { onSubs = f; } };
+module.exports = { explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, setSubs: (f) => { onSubs = f; } };

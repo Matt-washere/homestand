@@ -42,6 +42,8 @@ http.createServer((req, res) => {
   let m;
   if ((m = p.match(/^\/live\/[^/]+\/demo\/(\d+)\.ts$/))) {
     if (m[1] === '12') { res.writeHead(404); return res.end(); }
+    const refuse = { 6998: 449, 6999: 503, 7000: 403 }[m[1]];
+    if (refuse) { stats.conns++; stats.log.push('refused ' + m[1]); res.writeHead(refuse); return res.end(); }
     if (m[1] === '11') { res.writeHead(302, { Location: `${B}/hls/i.m3u8` }); return res.end(); }
     track(req, res, 'live ' + m[1]);
     const f = spawn('ffmpeg', ['-loglevel', 'error', '-re', '-stream_loop', '-1', '-i', path.join(M, m[1] === '10' ? 'live-mpeg2.ts' : 'live-h264.ts'), '-c', 'copy', '-f', 'mpegts', 'pipe:1'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
