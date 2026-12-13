@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' http: https: data:; media-src blob:; connect-src http://127.0.0.1:*">
+<title>Homestand</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<nav id="nav" aria-label="Sections"></nav>
+<main id="view" tabindex="-1"></main>
+<header id="topbar"></header>
+<div id="dragbar" aria-hidden="true"><i></i></div>
+<div id="toast" role="status"></div>
+<section id="player" hidden tabindex="-1" aria-label="Player"></section>
+<dialog id="sheet"></dialog>
+<script src="dom.js"></script>
+<script src="mse.js"></script>
+<script src="player.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

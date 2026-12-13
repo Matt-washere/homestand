@@ -1,0 +1,282 @@
+'use strict';
+// Holds everything from every playlist in memory and answers the UI's paged queries.
+const fs = require('fs');
+const zlib = require('zlib');
+const { promisify } = require('util');
+const store = require('./store');
+const pl = require('./playlist');
+const epg = require('./epg');
+const imdb = require('./imdb');
+
+const gzip = promisify(zlib.gzip);
+const gunzip = promisify(zlib.gunzip);
+const KINDS = ['live', 'movie', 'series'];
+const STALE = 12 * 3600e3;
+const EPG_STALE = 5 * 3600e3;
+
+let facts = { at: 0, map: {} }; // IMDb id -> { g: genres, r: rating, v: votes, y: year }
+let factsRunning = null;
+let data = { live: [], movie: [], series: [], vod: [] };
+let index = new Map();
+let cats = { live: [], movie: [], series: [] };
+const bySource = new Map(); // source id -> loaded catalog (+ at)
+const status = { loading: false, text: '', errors: {}, guideAt: 0, guideError: '' };
+let notify = () => {};
+let running = null;
+let guideRunning = null;
+
+const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const catFile = (id) => store.file(`catalog-${id}.json.gz`);
+const sourceOf = (id) => store.load().sources.find((s) => id.startsWith(s.id));
+const set = (patch) => { Object.assign(status, patch); notify(); };
+
+async function writeGz(p, obj) {
+  const z = await gzip(JSON.stringify(obj), { level: 3 });
+  await fs.promises.writeFile(p + '.tmp', z);
+  await fs.promises.rename(p + '.tmp', p);
+}
+async function readGz(p) {
+  try { return JSON.parse((await gunzip(await fs.promises.readFile(p))).toString()); } catch { return null; }
+}
+
+function rebuild() {
+  data = { live: [], movie: [], series: [], vod: [] };
+  index = new Map();
+  for (const src of store.load().sources) {
+    const c = bySource.get(src.id);
+    if (c) for (const k of KINDS) for (const it of c[k]) { data[k].push(it); index.set(it.id, it); }
+  }
+  for (const k of KINDS) {
+    const m = new Map();
+    for (const it of data[k]) { derive(it, k); for (const c of [it.cat, ...(it.more || [])]) m.set(c, (m.get(c) || 0) + 1); }
+    cats[k] = [...m].map(([name, count]) => ({ name, count }));
+  }
+  data.vod = data.movie.concat(data.series);
+}
+// Working fields, rebuilt on every load and never written to disk.
+const DERIVED = ['f', 'k', 'g', 'r', 'v', 'hot', 'yr'];
+function derive(it, k) {
+  const x = (it.imdb && facts.map[it.imdb]) || null;
+  it.f = fold(it.name);
+  it.k = k;
+  it.g = x ? x.g : it.genre ? it.genre.split(/[,/&]/).map((s) => s.trim()).filter(Boolean) : [];
+  it.r = (x && x.r) || it.rating || 0;
+  it.v = x ? x.v : 0;
+  it.yr = +it.year || (x && +x.y) || 0;
+  // Votes pile up for decades, so weigh them by age to get what people are watching lately.
+  it.hot = it.v / Math.pow(Math.max(1, new Date().getFullYear() - it.yr + 1), 1.6);
+}
+
+const FACTS_STALE = 14 * 86400e3;
+function refreshFacts() {
+  if (!factsRunning) factsRunning = doFacts().finally(() => { factsRunning = null; });
+  return factsRunning;
+}
+async function doFacts() {
+  if (!store.load().fetchInfo) return;
+  const ids = [...new Set(data.vod.map((x) => x.imdb).filter(Boolean))];
+  if (!ids.length) return;
+  const age = Date.now() - facts.at;
+  const unknown = ids.filter((i) => !facts.map[i]).length;
+  if (age < 2 * 86400e3 || (age < FACTS_STALE && unknown < 100)) return;
+  set({ text: 'Getting genres and ratings…' });
+  try {
+    facts = { at: Date.now(), map: await imdb.fetchFor(ids) };
+    rebuild();
+    writeGz(store.file('imdb.json.gz'), facts).catch(() => {});
+  } catch { /* filters simply have less to offer; tried again on the next refresh */ }
+  set({ text: '', factsAt: facts.at });
+}
+
+async function init(cb) {
+  notify = cb;
+  for (const src of store.load().sources) {
+    const c = await readGz(catFile(src.id));
+    if (c) bySource.set(src.id, c);
+  }
+  facts = (await readGz(store.file('imdb.json.gz'))) || facts;
+  status.factsAt = facts.at;
+  rebuild();
+  const g = await readGz(store.file('guide.json.gz'));
+  if (g) { epg.restore(g.list); status.guideAt = g.at; }
+  notify();
+  refresh(false);
+}
+
+function refresh(force) {
+  if (!running) running = doRefresh(force).finally(() => { running = null; });
+  return running;
+}
+
+async function doRefresh(force) {
+  const { sources } = store.load();
+  const ids = new Set(sources.map((s) => s.id));
+  for (const id of [...bySource.keys()]) {
+    if (!ids.has(id)) { bySource.delete(id); fs.promises.rm(catFile(id), { force: true }).catch(() => {}); }
+  }
+  let changed = false;
+  for (const src of sources) {
+    const have = bySource.get(src.id);
+    if (!force && have && Date.now() - have.at < STALE) continue;
+    set({ loading: true, text: `Loading ${src.name}…` });
+    try {
+      let last = 0;
+      const c = await pl.loadSource(src, (n) => {
+        if (Date.now() - last > 250) { last = Date.now(); set({ text: `Loading ${src.name}: ${n.toLocaleString()} titles` }); }
+      });
+      if (!c.live.length && !c.movie.length && !c.series.length) throw new Error('The playlist loaded but was empty.');
+      c.at = Date.now();
+      bySource.set(src.id, c);
+      if (c.warning) status.errors[src.id] = c.warning; else delete status.errors[src.id];
+      changed = true;
+      rebuild();
+      await writeGz(catFile(src.id), { ...c, live: strip(c.live), movie: strip(c.movie), series: strip(c.series) });
+    } catch (e) {
+      status.errors[src.id] = e.message; // any earlier copy stays usable
+    }
+  }
+  rebuild();
+  set({ loading: false, text: '' });
+  refreshGuide(force || changed).then(refreshFacts);
+}
+const strip = (l) => l.map((x) => { const r = { ...x }; for (const k of DERIVED) delete r[k]; return r; });
+
+function refreshGuide(force) {
+  if (!guideRunning) guideRunning = doGuide(force).finally(() => { guideRunning = null; });
+  return guideRunning;
+}
+async function doGuide(force) {
+  if (!data.live.length || (!force && Date.now() - status.guideAt < EPG_STALE)) return;
+  const into = new Map();
+  let ok = 0;
+  let err = '';
+  set({ text: 'Updating TV guide…' });
+  for (const src of store.load().sources) {
+    const c = bySource.get(src.id);
+    if (!c || !c.live.length) continue;
+    const urls = src.epgUrl ? src.epgUrl.split(/[\s,]+/).filter(Boolean) : c.epgUrls;
+    for (const u of new Set(urls)) {
+      try { await epg.loadGuide(u, src, c.live, into); ok++; } catch (e) { err = e.message; }
+    }
+  }
+  if (ok) {
+    epg.finish(into);
+    status.guideAt = Date.now();
+    writeGz(store.file('guide.json.gz'), { at: status.guideAt, list: epg.dump() }).catch(() => {});
+  }
+  set({ text: '', guideError: err });
+}
+
+// ---- queries ----
+const poster = (it) => (it.imdb && store.load().fetchInfo ? `https://images.metahub.space/poster/medium/${it.imdb}/img` : '');
+function card(it, kind = it.k) {
+  const r = { id: it.id, kind, name: it.name, logo: it.logo || poster(it), cat: it.cat, fav: store.getState().fav[kind].includes(it.id) };
+  if (kind === 'live') { const nn = epg.nowNext(it); if (nn) r.epg = nn; }
+  else { r.year = it.year || (it.yr ? String(it.yr) : ''); r.rating = it.r || 0; r.genres = it.g; }
+  return r;
+}
+
+let lastQuery = { key: '', list: [] };
+// year: "2024" or a decade like "1990s"
+function select({ kind, cat, q, sort, genre, year, min }) {
+  const key = [kind, cat, q, sort, genre, year, min].join('\u0001');
+  // Favorites change underneath us, so never reuse that list.
+  if (cat !== '★' && lastQuery.key === key && lastQuery.src === data) return lastQuery.list;
+  let list;
+  if (cat === '★') list = (kind === 'vod' ? [...store.getState().fav.series, ...store.getState().fav.movie] : store.getState().fav[kind]).map((id) => index.get(id)).filter(Boolean);
+  else list = cat ? data[kind].filter((x) => x.cat === cat || (x.more && x.more.includes(cat))) : data[kind];
+  if (q) { const t = fold(q).split(/\s+/).filter(Boolean); list = list.filter((x) => t.every((w) => x.f.includes(w))); }
+  if (genre) list = list.filter((x) => x.g.includes(genre));
+  if (year) { const y = parseInt(year, 10); const end = year.endsWith('s') ? y + 9 : y; list = list.filter((x) => x.yr >= y && x.yr <= end); }
+  if (min) list = list.filter((x) => x.r >= +min);
+  if (sort === 'hot') list = [...list].sort((a, b) => b.hot - a.hot);
+  if (sort === 'pop') list = [...list].sort((a, b) => b.v - a.v);
+  if (sort === 'az') list = [...list].sort((a, b) => (a.f < b.f ? -1 : a.f > b.f ? 1 : 0));
+  if (sort === 'new') list = [...list].sort((a, b) => (b.added || 0) - (a.added || 0));
+  if (sort === 'top') list = [...list].sort((a, b) => (b.v >= 1000) - (a.v >= 1000) || b.r - a.r); // a 10/10 from twelve people isn't a top title
+  if (sort === 'year') list = [...list].sort((a, b) => b.yr - a.yr || b.hot - a.hot);
+  lastQuery = { key, list, src: data };
+  return list;
+}
+function list(query) {
+  const all = select(query);
+  const { offset = 0, limit = 100 } = query;
+  return { total: all.length, items: all.slice(offset, offset + limit).map((x) => card(x)) };
+}
+// What the filter menus can offer for a section.
+function facets(kind) {
+  const g = new Map();
+  const y = new Map();
+  let rated = false;
+  let votes = false;
+  let added = false;
+  for (const x of data[kind]) {
+    for (const n of x.g) g.set(n, (g.get(n) || 0) + 1);
+    if (x.yr) y.set(x.yr, (y.get(x.yr) || 0) + 1);
+    rated = rated || x.r > 0; votes = votes || x.v > 0; added = added || x.added > 0;
+  }
+  const c = new Map();
+  for (const k of kind === 'vod' ? ['movie', 'series'] : [kind]) for (const { name, count } of cats[k]) c.set(name, (c.get(name) || 0) + count);
+  // "Movies 2024" style categories just repeat the year menu.
+  const named = [...c].filter(([n]) => !/^(movies?|tv ?shows?|series)\s*[-–|]?\s*(19|20)\d\d$|^other$/i.test(n)).filter(([, n]) => n > 2).map(([name, count]) => ({ name, count }));
+  return {
+    genres: [...g].filter(([, n]) => n > 2).map(([name, count]) => ({ name, count })).sort((a, b) => (a.name < b.name ? -1 : 1)),
+    years: [...y].map(([name, count]) => ({ name, count })).sort((a, b) => b.name - a.name), cats: named, rated, votes, added, total: data[kind].length
+  };
+}
+
+function search(q) {
+  const t = fold(q).split(/\s+/).filter(Boolean);
+  if (!t.length) return { live: [], movie: [], series: [], on: [] };
+  const whole = t.join(' ');
+  const rank = (x) => (x.f === whole ? 0 : x.f.startsWith(whole) ? 1 : (' ' + x.f).includes(' ' + whole) ? 2 : 3);
+  const out = {};
+  for (const k of KINDS) {
+    out[k] = data[k].filter((x) => t.every((w) => x.f.includes(w)))
+      .map((x) => [rank(x), x]).sort((a, b) => a[0] - b[0] || a[1].f.length - b[1].f.length)
+      .slice(0, 40).map(([, x]) => card(x, k));
+  }
+  out.on = [];
+  for (const c of data.live) {
+    const n = epg.nowNext(c);
+    if (n && n.now && t.every((w) => fold(n.now.t).includes(w))) { out.on.push(card(c, 'live')); if (out.on.length >= 24) break; }
+  }
+  return out;
+}
+
+function byIds(kind, ids) { return ids.map((id) => index.get(id)).filter(Boolean).map((x) => card(x, kind)); }
+function categories(kind) { return cats[kind]; }
+function counts() { return { live: data.live.length, movie: data.movie.length, series: data.series.length }; }
+function guide({ cat, offset, limit, from, to }) {
+  const all = select({ kind: 'live', cat });
+  return { total: all.length, rows: all.slice(offset, offset + limit).map((c) => ({ ...card(c, 'live'), progs: epg.between(c, from, to) })) };
+}
+
+const epCache = new Map();
+async function episodes(id) {
+  const it = index.get(id);
+  if (!it) throw new Error('That show is no longer in your playlist.');
+  if (it.eps) return it.eps;
+  if (!epCache.has(id)) {
+    const p = pl.xtreamEpisodes(sourceOf(id), id, it.xid);
+    epCache.set(id, p);
+    p.catch(() => epCache.delete(id));
+  }
+  return epCache.get(id);
+}
+
+// ref: { kind: 'live'|'movie'|'episode', id, show? } -> playable address. Stays in this process.
+async function resolve(ref) {
+  const src = sourceOf(ref.id);
+  if (!src) throw new Error('That playlist has been removed.');
+  let it = index.get(ref.id);
+  if (ref.kind === 'episode') it = (await episodes(ref.show)).find((e) => e.id === ref.id);
+  if (!it) throw new Error('That title is no longer in your playlist.');
+  return { url: it.url || pl.xtreamUrl(src, ref.kind, it.xid, ref.kind === 'live' ? 'ts' : it.ext), userAgent: src.userAgent || pl.DEFAULT_UA };
+}
+
+module.exports = {
+  init, refresh, refreshGuide, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
+  status: () => ({ ...status, accounts: Object.fromEntries([...bySource].map(([k, v]) => [k, { at: v.at, account: v.account, live: v.live.length, movie: v.movie.length, series: v.series.length }])) }),
+  get: (id) => index.get(id), sourceOf, live: () => data.live, card
+};
