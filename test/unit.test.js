@@ -70,3 +70,16 @@ test('stream errors report the provider code, and unrelated numbers are not mist
   assert.doesNotMatch(media.explain('[hls @ 0000025584290449] Invalid data found'), /provider/);
   assert.match(media.explain('Server returned 5XX Server Error reply'), /couldn't serve.*5XX/);
 });
+
+test('area filter: country, city stations, and one copy of each cable network', () => {
+  const area = require('../src/main/area');
+  const ch = (name, epg = '', cat = 'TV') => ({ id: name, name, epg, cat, logo: '' });
+  const list = [ch('TNT (West) US', 'tnt.pacific.us'), ch('TNT (East) US', 'tnt.us'), ch('TNT Sports 1 UK', 'tnt1.uk'), ch('ESPN US', 'espn.us'), ch('ABC (KTRK) Houston TX', 'abc.ktrk.houston.tx.us'), ch('NBC (KPRC) Houston, TX', 'x.us'),
+    ch('FOX (KDFW) Dallas TX', 'fox.kdfw.dallas.tx.us'), ch('FOX21 KXRM CO US', 'f.us'), ch('CTV Toronto', 'ctv.ca'), ch('Eagles @ Cowboys', 'e.us', 'NFL (Events)'), ch('Odd Local Thing', 'odd.us')];
+  const names = (a) => area.pick(list, a).map((x) => x.item.name);
+  assert.equal(area.pick(list, { show: 'all' }), null);
+  assert.deepEqual(names({ show: 'cable', place: 'Houston TX' }), ['ABC (KTRK) Houston TX', 'NBC (KPRC) Houston, TX', 'ESPN US', 'TNT (East) US']);
+  assert.deepEqual(names({ show: 'us', place: 'Dallas TX' }), ['FOX (KDFW) Dallas TX', 'TNT (West) US', 'TNT (East) US', 'ESPN US', 'Odd Local Thing']);
+  assert.deepEqual(area.places(list).map((p) => p.name), ['Dallas TX', 'Houston TX']);
+  assert.equal(area.inspect(ch('ABC (WJLA) District of Columbia')).place, 'Washington DC');
+});

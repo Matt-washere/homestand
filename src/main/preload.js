@@ -1,6 +1,6 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
-const CALLS = ['boot', 'list', 'cats', 'search', 'byIds', 'guide', 'details', 'home', 'fav', 'progress', 'hide', 'watched', 'library', 'facets', 'peek', 'restart', 'sports:networks',
+const CALLS = ['boot', 'list', 'cats', 'search', 'byIds', 'guide', 'details', 'home', 'fav', 'progress', 'hide', 'watched', 'library', 'facets', 'peek', 'restart', 'area', 'places', 'sports:networks',
   'open', 'close', 'subtitle', 'sports', 'sports:channels', 'settings:save', 'source:save', 'source:remove', 'refresh', 'fullscreen', 'pickFfmpeg'];
 const EVENTS = ['status', 'subs', 'fullscreen', 'cursor'];
 contextBridge.exposeInMainWorld('api', {

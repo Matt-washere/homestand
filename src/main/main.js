@@ -127,6 +127,12 @@ const handlers = {
   home,
   // Artwork and blurb for the banner. Unlike opening a title, this doesn't count as having seen it.
   peek: async ({ kind, id }) => { const { eps, ...d } = await info.details(kind, id); return d; },
+  places: () => catalog.places(),
+  area: (a) => {
+    store.save({ area: { show: ['all', 'us', 'cable'].includes(a.show) ? a.show : 'all', place: String(a.place || '') } });
+    catalog.applyArea();
+    return boot();
+  },
   restart: () => { store.saveState(true); app.relaunch(); app.quit(); },
   fav: async ({ kind, id }) => {
     const on = store.toggleFav(kind, id);

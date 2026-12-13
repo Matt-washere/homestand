@@ -7,6 +7,7 @@ const store = require('./store');
 const pl = require('./playlist');
 const epg = require('./epg');
 const imdb = require('./imdb');
+const area = require('./area');
 
 const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
@@ -23,6 +24,7 @@ const bySource = new Map(); // source id -> loaded catalog (+ at)
 const status = { loading: false, text: '', errors: {}, guideAt: 0, guideError: '' };
 let notify = () => {};
 let running = null;
+let lastQuery = { key: '', list: [] };
 let guideRunning = null;
 
 const fold = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -52,7 +54,25 @@ function rebuild() {
     cats[k] = [...m].map(([name, count]) => ({ name, count }));
   }
   data.vod = data.movie.concat(data.series);
+  applyArea();
 }
+
+// The channels to list, after the viewer's area filter. Sports matching still looks at every channel.
+let shown = { list: [], groups: null, cats: [], at: new Map(), labels: new Map() };
+function applyArea() {
+  const got = area.pick(data.live, store.load().area);
+  if (!got) shown = { list: data.live, groups: null, cats: cats.live };
+  else {
+    const groups = new Map(got.map((x) => [x.item.id, x.group]));
+    const count = new Map();
+    for (const { item, group } of got) for (const g of group ? [group] : [item.cat, ...(item.more || [])]) count.set(g, (count.get(g) || 0) + 1);
+    shown = { list: got.map((x) => x.item), groups, cats: [...count].map(([name, n]) => ({ name, count: n })) };
+  }
+  shown.labels = new Map((got || []).filter((x) => x.label).map((x) => [x.item.id, x.label]));
+  shown.at = new Map(shown.list.map((x, i) => [x.id, i + 1]));
+  lastQuery = { key: '', list: [] };
+}
+const inCat = (x, cat) => { const g = shown.groups && shown.groups.get(x.id); return g ? g === cat : x.cat === cat || (x.more && x.more.includes(cat)); };
 // Working fields, rebuilt on every load and never written to disk.
 const DERIVED = ['f', 'k', 'g', 'r', 'v', 'hot', 'yr'];
 function derive(it, k) {
@@ -171,12 +191,11 @@ async function doGuide(force) {
 const poster = (it) => (it.imdb && store.load().fetchInfo ? `https://images.metahub.space/poster/medium/${it.imdb}/img` : '');
 function card(it, kind = it.k) {
   const r = { id: it.id, kind, name: it.name, logo: it.logo || poster(it), cat: it.cat, fav: store.getState().fav[kind].includes(it.id) };
-  if (kind === 'live') { const nn = epg.nowNext(it); if (nn) r.epg = nn; }
+  if (kind === 'live') { r.num = shown.at.get(it.id) || 0; r.name = shown.labels.get(it.id) || it.name; const nn = epg.nowNext(it); if (nn) r.epg = nn; }
   else { r.year = it.year || (it.yr ? String(it.yr) : ''); r.rating = it.r || 0; r.genres = it.g; }
   return r;
 }
 
-let lastQuery = { key: '', list: [] };
 // year: "2024" or a decade like "1990s"
 function select({ kind, cat, q, sort, genre, year, min }) {
   const key = [kind, cat, q, sort, genre, year, min].join('\u0001');
@@ -184,6 +203,7 @@ function select({ kind, cat, q, sort, genre, year, min }) {
   if (cat !== '★' && lastQuery.key === key && lastQuery.src === data) return lastQuery.list;
   let list;
   if (cat === '★') list = (kind === 'vod' ? [...store.getState().fav.series, ...store.getState().fav.movie] : store.getState().fav[kind]).map((id) => index.get(id)).filter(Boolean);
+  else if (kind === 'live') list = cat ? shown.list.filter((x) => inCat(x, cat)) : shown.list;
   else list = cat ? data[kind].filter((x) => x.cat === cat || (x.more && x.more.includes(cat))) : data[kind];
   if (q) { const t = fold(q).split(/\s+/).filter(Boolean); list = list.filter((x) => t.every((w) => x.f.includes(w))); }
   if (genre) list = list.filter((x) => x.g.includes(genre));
@@ -232,12 +252,12 @@ function search(q) {
   const rank = (x) => (x.f === whole ? 0 : x.f.startsWith(whole) ? 1 : (' ' + x.f).includes(' ' + whole) ? 2 : 3);
   const out = {};
   for (const k of KINDS) {
-    out[k] = data[k].filter((x) => t.every((w) => x.f.includes(w)))
+    out[k] = (k === 'live' ? shown.list : data[k]).filter((x) => t.every((w) => x.f.includes(w)))
       .map((x) => [rank(x), x]).sort((a, b) => a[0] - b[0] || a[1].f.length - b[1].f.length)
       .slice(0, 40).map(([, x]) => card(x, k));
   }
   out.on = [];
-  for (const c of data.live) {
+  for (const c of shown.list) {
     const n = epg.nowNext(c);
     if (n && n.now && t.every((w) => fold(n.now.t).includes(w))) { out.on.push(card(c, 'live')); if (out.on.length >= 24) break; }
   }
@@ -245,8 +265,8 @@ function search(q) {
 }
 
 function byIds(kind, ids) { return ids.map((id) => index.get(id)).filter(Boolean).map((x) => card(x, kind)); }
-function categories(kind) { return cats[kind]; }
-function counts() { return { live: data.live.length, movie: data.movie.length, series: data.series.length }; }
+function categories(kind) { return kind === 'live' ? shown.cats : cats[kind]; }
+function counts() { return { shown: shown.list.length, live: data.live.length, movie: data.movie.length, series: data.series.length }; }
 function guide({ cat, offset, limit, from, to }) {
   const all = select({ kind: 'live', cat });
   return { total: all.length, rows: all.slice(offset, offset + limit).map((c) => ({ ...card(c, 'live'), progs: epg.between(c, from, to) })) };
@@ -276,7 +296,7 @@ async function resolve(ref) {
 }
 
 module.exports = {
-  init, refresh, refreshGuide, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
+  applyArea, places: () => area.places(data.live), init, refresh, refreshGuide, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
   status: () => ({ ...status, accounts: Object.fromEntries([...bySource].map(([k, v]) => [k, { at: v.at, account: v.account, live: v.live.length, movie: v.movie.length, series: v.series.length }])) }),
   get: (id) => index.get(id), sourceOf, live: () => data.live, card
 };

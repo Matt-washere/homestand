@@ -19,11 +19,12 @@
 
 | | |
 |---|---|
-| <img src="docs/guide.jpg" alt="TV guide grid"> **TV guide.** A grid of what's on now and next, with your favorites one click away. | <img src="docs/sports.jpg" alt="Sports page with live scores"> **Sports.** Live scores by day and league. Click a game to see which of *your* channels probably has it. |
+| <img src="docs/guide.jpg" alt="TV guide grid"> **TV guide.** Watch in the corner while you browse. Works with a mouse or just the arrow keys. | <img src="docs/sports.jpg" alt="Sports page with live scores"> **Sports.** Live scores by day and league. Click a game to see which of *your* channels probably has it. |
 | <img src="docs/movies.jpg" alt="Movie posters with filters"> **Movies and TV.** Posters, with filters for genre, year and rating. | <img src="docs/show.jpg" alt="Show page with an episode list"> **Keeps your place.** Resume where you stopped, track episodes and play the next one automatically. |
 
 Also included:
 
+- **Only the channels you want:** everything, US only, or a typical US cable lineup with one copy of each network, plus your city's local stations
 - **Plays the awkward stuff:** MKV, HEVC, AC3 sound, interlaced TV and adaptive streams, from 480p to 4K
 - **HDR that looks right:** converted for normal screens, or sent to an HDR monitor if you turn that on
 - **Subtitles, audio tracks and quality** you can switch while watching
@@ -51,10 +52,17 @@ You need 64-bit Windows 10 or 11. Nothing else has to be installed.
 
 If something lands in the wrong section, edit the playlist in **Settings** and change **Detect** to the right type for that link.
 
+### Show only your channels
+
+Big playlists can have thousands of channels from all over the world. Click the location button in the TV guide, or go to **Settings → My channels**, then choose a lineup and type your city. The Sports page still checks every channel for games.
+
+This is made for US playlists. City stations are found from names like `ABC (KTRK) Houston TX`, so it depends on how your provider names them.
+
 ### Keyboard shortcuts
 
 | Key | What it does |
 |---|---|
+| Arrow keys and `Enter` | Move around the TV guide and pick a channel. Press `Enter` again for full screen. |
 | `Space` | Play or pause |
 | `←` `→` | Skip 10 seconds |
 | `J` `L` | Skip 30 seconds |

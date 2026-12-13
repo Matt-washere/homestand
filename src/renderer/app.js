@@ -112,8 +112,8 @@ const App = (() => {
       h('div.pyear', null, p.ref.show ? (p.pos ? p.sub : `Next: ${p.sub}`) : `${hms(p.dur - p.pos)} left`)),
     h('button.star.x', { title: 'Remove from this row. Your place is kept.', 'aria-label': `Remove ${p.title} from this row`, onclick: async () => { await call('hide', p.id); redraw(); } }, icon('close', 14)));
 
-  function playLive(c, cat) {
-    Player.play({ kind: 'live', id: c.id }, { title: c.name, sub: prog(c)?.t || '', logo: c.logo, cat, fav: c.fav, prog: () => prog(c) });
+  function playLive(c, cat, docked) {
+    Player.play({ kind: 'live', id: c.id }, { docked, title: c.name, sub: prog(c)?.t || '', logo: c.logo, cat, fav: c.fav, prog: () => prog(c) });
   }
   const playMovie = (m, at) => Player.play({ kind: 'movie', id: m.id }, { title: m.name, sub: m.year || '', logo: m.logo }, at);
   const epLabel = (e) => `S${e.s} E${e.e}${e.title ? ' · ' + e.title : ''}`;
@@ -272,7 +272,7 @@ const App = (() => {
     const drawCats = () => {
       const item = (name, text, n) => h('button.cat' + (cat === name ? '.on' : ''), { title: text, onclick: () => { cat = name; remember('live', name); drawCats(); show(); } }, h('span', null, text), n != null && h('small', null, n.toLocaleString()));
       const top = cats.scrollTop;
-      cats.replaceChildren(item('★', 'Favorites'), item('', 'All channels', S.counts.live), ...all.filter((c) => c.name.toLowerCase().includes(catQ)).map((c) => item(c.name, c.name, c.count)));
+      cats.replaceChildren(item('★', 'Favorites'), item('', 'All channels', S.counts.shown), ...all.filter((c) => c.name.toLowerCase().includes(catQ)).map((c) => item(c.name, c.name, c.count)));
       cats.scrollTop = top;
     };
     const load = async () => {
@@ -282,7 +282,7 @@ const App = (() => {
     };
     view.replaceChildren(h('div.split', null,
       h('aside.cats', null, h('input', { type: 'search', placeholder: 'Find a category', 'aria-label': 'Find a category', oninput: (e) => { catQ = e.target.value.toLowerCase(); drawCats(); } }), cats),
-      h('div.pane', null, h('header.bar1', null, heading, count, h('div.grow'),
+      h('div.pane', null, h('header.bar1', null, heading, count, h('div.grow'), areaButton(),
         h('input', { type: 'search', placeholder: 'Filter channels', 'aria-label': 'Filter channels', oninput: debounce((e) => { q = e.target.value.trim(); show(); }, 180) })), body)));
     cleanup.push(() => g?.destroy());
     load().then(show);
@@ -403,59 +403,191 @@ const App = (() => {
 
   // ---- guide ----
   const HALF = 1800e3;
+  // ---- which channels to list ----
+  const areaText = () => { const a = S.settings.area || {}; return a.show === 'cable' ? (a.place ? `${a.place} cable` : 'US cable') : a.show === 'us' ? (a.place ? `US + ${a.place}` : 'US channels') : 'All channels'; };
+  const areaButton = () => h('button.btn', { title: 'Choose which channels to list', onclick: areaSheet }, icon('pin', 16), areaText());
+  async function areaSheet() {
+    const cur = { show: 'all', place: '', ...S.settings.area };
+    const list = await call('places');
+    const opt = (v, label, hint) => h('label.pickrow', null, h('input', { type: 'radio', name: 'show', value: v, checked: cur.show === v, onchange: () => { cur.show = v; city.hidden = v === 'all'; } }), h('div', null, h('b', null, label), h('small', null, hint)));
+    const names = h('datalist', { id: 'cities' }, list.map((p) => h('option', { value: p.name })));
+    const input = h('input', { type: 'text', value: cur.place, placeholder: 'Houston TX', spellcheck: 'false', autocomplete: 'off' });
+    input.setAttribute('list', 'cities');
+    const city = h('label.field', null, h('span', null, 'Your city, for local stations'), input, names, h('small', null, 'Start typing and pick from the list. Leave it empty to hide local stations.'));
+    city.hidden = cur.show === 'all';
+    const bad = h('p.bad', { role: 'alert' });
+    openSheet(h('h2', null, 'My channels'), h('p.dim', null, 'This changes the guide, channel list and search. Sports still checks every channel for games.'),
+      opt('cable', 'Cable lineup', 'One copy of each network in a typical US cable package, plus your local stations.'),
+      opt('us', 'All US channels', 'Everything from the US, plus your local stations.'),
+      opt('all', 'Everything', 'Every channel in your playlist.'), city, bad,
+      h('button.btn.primary', { onclick: async () => {
+        const want = input.value.trim().toLowerCase().replace(/,/g, '').replace(/\s+/g, ' ');
+        const hit = list.find((p) => p.name.toLowerCase() === want) || (want && list.filter((p) => p.name.toLowerCase().startsWith(want)).length === 1 && list.find((p) => p.name.toLowerCase().startsWith(want)));
+        if (want && !hit && cur.show !== 'all') { bad.textContent = `No local stations found for “${input.value.trim()}”. Pick a city from the list.`; return; }
+        apply(await call('area', { show: cur.show, place: hit ? hit.name : '' }));
+        remember('guide', '');
+        remember('live', '');
+        sheet.close();
+        go(page);
+      } }, 'Show these channels'));
+  }
+
+  // ---- guide: picture and details on top, channels down the side, time across ----
   function guide() {
-    const SPAN = 4 * 3600e3;
+    const SPAN = 3 * 3600e3;
+    const ROW = 62;
     const floor = (t) => Math.floor(t / HALF) * HALF;
     let from = floor(Date.now());
-    let cat = last.guide ?? last.live ?? '';
-    const body = h('div.vscroll.grows');
-    const head = h('div.ghead');
-    const select = h('select', { 'aria-label': 'Category', onchange: () => { cat = select.value; remember('guide', cat); make(); } });
+    let cat = last.guide ?? '';
     let g = null;
+    let at = { row: 0, t: Date.now() }; // where the arrow keys are
+    const body = h('div.vscroll');
+    const head = h('div.ghead');
+    const line = h('i.gline');
+    const cats = h('div.gcats', { 'aria-label': 'Groups' });
+    const info = h('div.ginfo');
+    const screen = h('div.gscreen', null, icon('live', 34), h('span', null, 'Pick a channel to watch it here'));
+    const pos = (t) => (t - from) / SPAN * 100;
+
+    const describe = (c, p) => {
+      const on = p && p.s <= Date.now() && p.e > Date.now();
+      info.replaceChildren(h('p.gwhere', null, art(c.logo, c.name.slice(0, 4), 'glogo'), h('span', null, [c.num || '', c.name].filter(Boolean).join('  '))),
+        h('h1', null, p ? p.t : c.name),
+        p ? h('p.gwhen', null, `${clock(p.s)} – ${clock(p.e)}`, h('span', null, `${Math.round((p.e - p.s) / 60000)} min`), on && h('div.pbar', null, h('i', { style: `width:${pct(p)}` })), on && h('span', null, `${Math.max(1, Math.round((p.e - Date.now()) / 60000))} min left`)) : h('p.gwhen', null, 'No guide info for this channel'),
+        h('p.gdesc', null, (p && p.d) || ''));
+    };
+    // First press tunes the preview; pressing the channel you're on goes full screen.
+    const tune = (c) => { if (Player.active()?.ref.id === c.id) { Player.full(); return; } playLive(c, cat || undefined, true); mark(); };
+    // Start on what's on now, so arrow keys work straight away, but never steal focus from something in use.
+    const settle = async () => {
+      for (let n = 0; n < 20 && page === 'guide'; n++) {
+        const el = document.activeElement;
+        if (el && el !== document.body && el !== view && !cats.contains(el)) return;
+        if (!cats.contains(el) && focusRow(0, Date.now())) return;
+        if (cats.contains(el)) return;
+        await new Promise((ok) => setTimeout(ok, 50));
+      }
+    };
+    const mark = () => { const id = Player.active()?.ref.id; for (const r of body.querySelectorAll('.grow1')) r.classList.toggle('tuned', r.dataset.id === id); };
+
     const paintHead = () => {
       const now = Date.now();
       head.replaceChildren(h('div.gday', null, new Date(from).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })),
-        h('div.gtimes', null, Array.from({ length: SPAN / HALF }, (_, i) => h('span', null, clock(from + i * HALF))),
-          now > from && now < from + SPAN && h('i.gnow', { style: `left:${(now - from) / SPAN * 100}%` })));
+        h('div.gtimes', null, Array.from({ length: SPAN / HALF }, (_, i) => h('span', null, clock(from + i * HALF)))));
+      line.hidden = now < from || now > from + SPAN;
+      line.style.setProperty('--x', pos(now) / 100);
     };
-    const render = (c) => h('div.grow1', null,
-      h('button.gchan', { title: c.name, onclick: () => playLive(c, cat || undefined) }, art(c.logo, c.name.slice(0, 4), 'glogo'), h('span', null, c.name)),
-      h('div.gprogs', null, c.progs.length ? c.progs.map((p) => {
+    const render = (c, i) => {
+      const see = (p) => () => { at = { row: i, t: p ? Math.max(p.s, from) + 1 : at.t }; describe(c, p); };
+      const cells = c.progs.filter((p) => p.e > from && p.s < from + SPAN).map((p) => {
         const a = Math.max(p.s, from);
         const b = Math.min(p.e, from + SPAN);
-        if (b <= a) return null;
         const on = p.s <= Date.now() && p.e > Date.now();
-        return h('button.gp' + (on ? '.on' : ''), {
-          style: `left:${(a - from) / SPAN * 100}%;width:calc(${(b - a) / SPAN * 100}% - 3px)`, title: `${p.t}\n${clock(p.s)} – ${clock(p.e)}`,
-          onclick: () => (on ? playLive(c, cat || undefined) : programme(c, p))
-        }, p.t);
-      }) : h('div.gp.none', null, 'No guide info')));
+        return h('button.gp' + (on ? '.on' : '') + (p.e <= Date.now() ? '.past' : ''), {
+          style: `left:${pos(a)}%;width:calc(${(b - a) / SPAN * 100}% - 4px)`, 'data-s': String(p.s), 'data-e': String(p.e), 'aria-label': `${p.t}, ${clock(p.s)} to ${clock(p.e)}, ${c.name}`,
+          onfocus: see(p), onmouseenter: see(p), onclick: () => (p.s > Date.now() ? programme(c, p) : tune(c))
+        }, h('b', null, p.t));
+      });
+      const now = c.progs.find((p) => p.s <= Date.now() && p.e > Date.now());
+      return h('div.grow1' + (Player.active()?.ref.id === c.id ? '.tuned' : ''), { 'data-id': c.id, 'data-i': String(i) },
+        h('button.gchan', { onfocus: see(now), onmouseenter: see(now), onclick: () => tune(c), 'aria-label': `Watch ${c.name}` }, h('span.gnum', null, c.num || ''), art(c.logo, c.name.slice(0, 5), 'glogo'), h('span.gname', null, c.name)),
+        h('div.gprogs', null, cells.length ? cells : h('button.gp.none', { style: 'left:0;width:calc(100% - 4px)', 'data-s': String(from), 'data-e': String(from + SPAN), onfocus: see(null), onmouseenter: see(null), onclick: () => tune(c) }, 'No guide info')));
+    };
     const make = () => {
       g?.destroy();
       body.scrollTop = 0;
+      at = { row: 0, t: Date.now() };
       paintHead();
+      let first = true;
       g = new VirtualGrid(body, {
-        single: true, height: 60, gap: 5, render, empty: cat === '★' ? 'Star channels to see them here.' : 'No channels here.',
-        fetch: async (offset, limit) => { const r = await api.call('guide', { cat: cat || undefined, offset, limit, from, to: from + SPAN }); return { total: r.total, items: r.rows }; }
+        single: true, height: ROW, gap: 4, render, empty: cat === '★' ? 'Star channels to see them here.' : 'No channels here.',
+        fetch: async (offset, limit) => {
+          const x = await api.call('guide', { cat: cat || undefined, offset, limit, from, to: from + SPAN });
+          if (first && x.rows[0]) { first = false; const c = x.rows[0]; describe(c, c.progs.find((p) => p.s <= Date.now() && p.e > Date.now())); }
+          return { total: x.total, items: x.rows };
+        }
       });
     };
-    const shift = (d) => { from = d ? from + d * 2 * 3600e3 : floor(Date.now()); paintHead(); g.refresh(); };
-    view.replaceChildren(h('div.pane.gpane', null,
-      h('header.bar1', null, h('h1', null, 'TV Guide'), select, h('div.grow'),
-        h('button.btn', { onclick: () => shift(-1), 'aria-label': 'Earlier' }, icon('left', 16)), h('button.btn', { onclick: () => shift(0) }, 'Now'),
-        h('button.btn', { onclick: () => shift(1), 'aria-label': 'Later' }, icon('right', 16))),
-      S.status.guideError && !S.status.guideAt ? h('p.note', null, `The TV guide didn't load: ${S.status.guideError}`) : null, head, body));
-    call('cats', 'live').then((list) => {
-      if (cat && cat !== '★' && !list.some((c) => c.name === cat)) cat = '';
-      select.replaceChildren(...[['★', 'Favorites'], ['', 'All channels'], ...list.map((c) => [c.name, c.name])].map(([v, t]) => h('option', { value: v, selected: v === cat }, t)));
-      make();
+    const shift = async (n) => { from = n ? Math.max(floor(Date.now()) - 3 * 3600e3, from + n * HALF) : floor(Date.now()); paintHead(); await g.refresh(); };
+
+    // Arrow keys move around the grid, like a TV remote.
+    const focusRow = (row, t) => {
+      const el = body.querySelector(`.grow1[data-i="${row}"]`);
+      if (!el) return false;
+      const cells = [...el.querySelectorAll('.gp')];
+      (cells.find((x) => +x.dataset.s <= t && +x.dataset.e > t) || cells.find((x) => +x.dataset.s > t) || cells[cells.length - 1])?.focus({ preventScroll: true });
+      return true;
+    };
+    const keys = async (e) => {
+      const el = document.activeElement;
+      const row = el?.closest?.('.grow1');
+      if (!row || !body.contains(row)) return;
+      const i = +row.dataset.i;
+      const onChan = el.classList.contains('gchan');
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'PageUp' || e.key === 'PageDown') {
+        const to = Math.max(0, Math.min(g.total - 1, i + { ArrowUp: -1, ArrowDown: 1, PageUp: -6, PageDown: 6 }[e.key]));
+        e.preventDefault();
+        e.stopPropagation();
+        const t = at.t;
+        const y = to * (ROW + 4);
+        if (y < body.scrollTop) body.scrollTop = y;
+        else if (y + ROW + 8 > body.scrollTop + body.clientHeight) body.scrollTop = y + ROW + 8 - body.clientHeight;
+        g.draw();
+        for (let n = 0; n < 20; n++) {
+          const r = body.querySelector(`.grow1[data-i="${to}"]`);
+          if (r) { if (onChan) r.querySelector('.gchan').focus({ preventScroll: true }); else focusRow(to, t); at.t = t; return; }
+          await new Promise((ok) => setTimeout(ok, 30)); // that part of the list is still loading
+        }
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        const right = e.key === 'ArrowRight';
+        if (onChan) { if (right) row.querySelector('.gp')?.focus({ preventScroll: true }); else cats.querySelector('.on')?.focus(); return; }
+        const next = right ? el.nextElementSibling : el.previousElementSibling;
+        if (next) { next.focus({ preventScroll: true }); return; }
+        if (!right && from <= floor(Date.now())) { row.querySelector('.gchan').focus({ preventScroll: true }); return; }
+        const t = right ? from + SPAN + 1 : from - 1;
+        await shift(right ? 2 : -2);
+        focusRow(i, t);
+      }
+    };
+    body.addEventListener('keydown', keys);
+    body.addEventListener('wheel', (e) => { if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); wheel(Math.sign(e.deltaX || e.deltaY)); } }, { passive: false });
+    const wheel = debounce((d) => shift(d), 60);
+    cats.addEventListener('keydown', (e) => {
+      const el = document.activeElement;
+      const to = { ArrowDown: el.nextElementSibling, ArrowUp: el.previousElementSibling }[e.key];
+      if (to) { e.preventDefault(); to.focus(); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); focusRow(+(body.querySelector('.grow1')?.dataset.i || 0), Date.now()); }
     });
-    cleanup.push(() => g?.destroy());
-    refreshPage = () => g?.refresh();
-    every(60000, () => {
+
+    view.replaceChildren(h('div.tv', null,
+      h('div.gtop1', null, info, screen),
+      h('div.gbar', null, areaButton(), h('div.grow'),
+        h('button.btn', { onclick: () => shift(-2), 'aria-label': 'Earlier' }, icon('left', 16)), h('button.btn', { onclick: () => shift(0) }, 'Now'), h('button.btn', { onclick: () => shift(2), 'aria-label': 'Later' }, icon('right', 16))),
+      S.status.guideError && !S.status.guideAt ? h('p.note', null, `The TV guide didn't load: ${S.status.guideError}`) : null,
+      h('div.gmain', null, cats, h('div.ggridw', null, head, h('div.gbody', null, body, line)))));
+    const loadCats = async () => {
+      const list = await call('cats', 'live');
+      if (cat && cat !== '★' && !list.some((c) => c.name === cat)) cat = '';
+      cats.replaceChildren(...[['★', 'Favorites'], ['', 'All channels'], ...list.map((c) => [c.name, c.name])].map(([v, t]) => h('button.cat' + (v === cat ? '.on' : ''), {
+        title: t, onclick: (e) => { cat = v; remember('guide', v); for (const b of cats.children) b.classList.remove('on'); e.currentTarget.classList.add('on'); make(); }
+      }, h('span', null, t))));
+    };
+    loadCats().then(() => { make(); settle(); });
+    Player.setDock(screen);
+    cleanup.push(() => { g?.destroy(); Player.setDock(null); });
+    refreshPage = async () => { await loadCats(); g?.refresh(); };
+    every(30000, () => {
+      const held = body.contains(document.activeElement) && document.activeElement;
+      const onChan = held && held.classList.contains('gchan');
       if (Date.now() - from > HALF && Date.now() - from < 2 * HALF) from = floor(Date.now());
       paintHead();
-      g?.refresh();
+      const { row, t } = at;
+      g?.refresh().then(() => {
+        if (!held || page !== 'guide') return;
+        if (onChan) body.querySelector(`.grow1[data-i="${row}"] .gchan`)?.focus({ preventScroll: true }); else focusRow(row, t);
+      });
     });
   }
   function openSheet(...kids) {
@@ -680,6 +812,8 @@ const App = (() => {
       h('h2', null, 'Playlists'), s.sources.map(srcRow),
       h('div.row', null, h('button.btn.primary', { onclick: () => editSource() }, 'Add playlist'),
         s.sources.length > 0 && h('button.btn', { disabled: !!S.status.loading, onclick: () => call('refresh') }, S.status.loading ? 'Updating…' : 'Update now')),
+      h('h2', null, 'My channels'),
+      h('div.set', null, h('div', null, h('b', null, areaText()), h('small', null, `${(S.counts.shown || 0).toLocaleString()} of ${(S.counts.live || 0).toLocaleString()} channels listed. Choose a cable lineup, US only, or everything, and set your city.`)), h('button.btn', { disabled: !S.counts.live, onclick: areaSheet }, 'Change')),
       h('h2', null, 'Sidebar'),
       h('p.dim.hint', null, 'You can also drag sections in the sidebar itself.'),
       navOrder().map((id, i, all) => {

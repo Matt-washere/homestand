@@ -13,6 +13,7 @@ const DEFAULTS = {
   hdr: false,            // send real HDR to a monitor that's in HDR mode
   subLang: '',
   ffmpegDir: '',
+  area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
   nav: ['home', 'sports', 'guide', 'vod', 'search'], // sidebar order
   navHidden: [],
   leagues: ['nfl', 'ncaaf', 'nba', 'ncaam', 'mlb', 'nhl', 'epl', 'mls', 'ucl', 'ufc', 'f1']

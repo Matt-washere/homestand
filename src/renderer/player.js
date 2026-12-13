@@ -91,7 +91,8 @@ const Player = (() => {
     sp.stop();
     now = { ref, meta, info: null };
     root.hidden = false;
-    if (root.classList.contains('mini') || !document.body.classList.contains('watching')) mini(false);
+    if (meta.docked && dockEl) mini(true, true);
+    else if (!isFull() || !document.body.classList.contains('watching')) mini(false);
     err.hidden = true;
     menu.hidden = true;
     upnext.hidden = true;
@@ -183,18 +184,35 @@ const Player = (() => {
     api.call('fullscreen', false);
     App.resumed();
   }
-  function mini(on) {
+  // While the guide is open the small player sits in its preview box instead of the corner.
+  let dockEl = null;
+  const place = () => {
+    if (!dockEl || !root.classList.contains('dock')) { root.style.cssText = ''; return; }
+    const r = dockEl.getBoundingClientRect();
+    root.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+  };
+  const dockWatch = new ResizeObserver(place);
+  function setDock(el) {
+    dockWatch.disconnect();
+    dockEl = el;
+    if (el) { dockWatch.observe(el); dockWatch.observe(document.body); }
+    if (now && !isFull()) mini(true, true);
+  }
+  function mini(on, quiet) {
     if (!now) return;
-    root.classList.toggle('mini', on);
+    root.classList.toggle('mini', on && !dockEl);
+    root.classList.toggle('dock', on && !!dockEl);
+    place();
     document.body.classList.toggle('watching', !on);
     if (!on) { root.focus(); return; }
+    if (quiet) return;
     menu.hidden = true;
     closeDrawer();
     save();
     api.call('fullscreen', false);
     App.resumed();
   }
-  const isFull = () => !!now && !root.classList.contains('mini');
+  const isFull = () => !!now && !root.classList.contains('mini') && !root.classList.contains('dock');
   function toggle() {
     if (!sp.src) return;
     if (sp.wantPlay) sp.pause(); else sp.play();
@@ -270,7 +288,7 @@ const Player = (() => {
   root.addEventListener('mousemove', poke);
   api.on('cursor', (c) => { if (c.moved && isFull()) poke(); });
   root.addEventListener('click', () => {
-    if (root.classList.contains('mini')) { mini(false); return; }
+    if (!isFull()) { mini(false); return; }
     if (!menu.hidden || !drawer.hidden) { menu.hidden = true; closeDrawer(); return; }
     toggle();
   });
@@ -372,5 +390,5 @@ const Player = (() => {
     fullB.replaceChildren(icon(on ? 'exit' : 'full', 22));
   });
   window.addEventListener('beforeunload', () => save());
-  return { play, stop, key, isFull, active: () => now, sp, video };
+  return { setDock, full: () => mini(false), play, stop, key, isFull, active: () => now, sp, video };
 })();
