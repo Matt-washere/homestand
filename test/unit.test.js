@@ -168,3 +168,22 @@ test('games match channels named by city, short code or local station, but not a
   cat.live = () => names.map((name, i) => ({ id: 'x' + i, name, cat: 'Events' }));
   try { const r = Object.fromEntries(sports.channelsFor(g).map((c) => [c.name, c.why])); assert.deepEqual(r, { 'NHL: ANA vs. TOR': 'This game', 'MNT (KCOP) Los Angeles CA': 'KCOP', 'Anaheim @ Toronto': 'Same cities', 'MSG US': 'MSG' }); } finally { cat.live = was; }
 });
+
+test('a guide update that drops channels keeps what was known, and other guides only fill holes', () => {
+  const H = 3600e3; const t0 = Math.floor(Date.now() / H) * H; const p = (a, b, t) => ({ s: t0 + a * H, e: t0 + b * H, t, d: '' });
+  const before = new Map([['tbs.us', [p(0, 1, 'Old A'), p(1, 2, 'Old B'), p(2, 4, 'Old C')]], ['hln.us', [p(0, 2, 'Files')]], ['gone.us', [p(-9, -8, 'Yesterday')]]]);
+  const fresh = new Map([['tbs.us', [p(0, 1, 'New A'), p(2, 3, 'New C')]]]);
+  const m = epg.merge([fresh, before]);
+  assert.deepEqual(m.get('tbs.us').map((x) => [x.t, (x.s - t0) / H, (x.e - t0) / H]), [['New A', 0, 1], ['Old B', 1, 2], ['New C', 2, 3], ['Old C', 3, 4]]);
+  assert.equal(m.get('hln.us')[0].t, 'Files'); assert.equal(m.has('gone.us'), false);
+  assert.equal(epg.merge([m]).get('tbs.us').length, 4);
+});
+test('channels are found in a guide that names them differently', () => {
+  const ch = (name, id) => ({ id: name, name, epg: id, cat: 'TV', logo: '' });
+  const net = epg.otherLookup([ch('TBS', 'tbs.east.us'), ch('TBS West', 'tbs.west.us'), ch('OWN (East) US', 'own.us'), ch('CNN CA', 'cnn.ca'), ch('ABC (KTRK) Houston TX', 'abc.ktrk.houston.tx.us')]);
+  const find = (l, n) => [...(l.names.get(l.name(n)) || [])];
+  assert.deepEqual(find(net, 'TBS HD'), ['tbs.east.us']); assert.deepEqual(find(net, 'TBS HD (Pacific)'), ['tbs.west.us']);
+  assert.deepEqual(find(net, 'Oprah Winfrey Network HD'), ['own.us']); assert.deepEqual(find(net, 'CNN HD'), []);
+  const local = epg.otherLookup([ch('ABC (KTRK) Houston TX', 'abc.ktrk.houston.tx.us'), ch('TBS', 'tbs.east.us')], true);
+  assert.deepEqual(find(local, 'KTRK-DT'), ['abc.ktrk.houston.tx.us']); assert.deepEqual(find(local, 'KTRK-DT2'), []); assert.equal(local.names.size, 1);
+});

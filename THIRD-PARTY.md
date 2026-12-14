@@ -20,4 +20,4 @@
 
 **IMDb.** Information courtesy of IMDb (https://www.imdb.com). Used with permission. Homestand downloads IMDb's [non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/) directly to your PC, for personal and non-commercial use only. None of that data is included in this project.
 
-**Cinemeta, Metahub and ESPN.** Descriptions, artwork and scores are fetched while you use the app and belong to their owners. Homestand isn't affiliated with or endorsed by any of them.
+**Cinemeta, Metahub, ESPN and epgshare01.** Descriptions, artwork, scores and some TV listings are fetched while you use the app and belong to their owners. Homestand isn't affiliated with or endorsed by any of them.

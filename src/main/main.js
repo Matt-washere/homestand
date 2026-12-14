@@ -174,6 +174,7 @@ const handlers = {
   area: (a) => {
     store.save({ area: { show: ['all', 'us', 'cable'].includes(a.show) ? a.show : 'all', place: String(a.place || '') } });
     catalog.applyArea();
+    catalog.refreshGuide(false); // another city has other stations
     return boot();
   },
   restart: () => { store.saveState(true); app.relaunch(); app.quit(); },
@@ -233,6 +234,7 @@ const handlers = {
     store.save(rest);
     if (rest.zoom) applyZoom();
     if (rest.fetchInfo) catalog.refreshFacts();
+    if (rest.guideBackup) catalog.refreshGuide(false); else if (rest.guideBackup === false) catalog.dropBackup();
     return boot();
   },
   'source:save': (inp) => {

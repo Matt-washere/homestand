@@ -284,7 +284,7 @@ const App = (() => {
       body.scrollTop = 0;
       heading.textContent = cat === '★' ? 'Favorites' : cat || 'All channels';
       g = new VirtualGrid(body, {
-        minW: 200, height: 182, gap: 16, render: (c) => channelCard(c, cat || undefined),
+        ...(TV ? { minW: 168, height: 128, gap: 12 } : { minW: 200, height: 182, gap: 16 }), render: (c) => channelCard(c, cat || undefined),
         empty: q ? `No channels match “${q}”.` : cat === '★' ? 'Star channels to keep them here.' : 'Your playlist has no channels.',
         fetch: async (offset, limit) => { const r = await api.call('list', { kind: 'live', cat: cat || undefined, q, offset, limit }); count.textContent = r.total.toLocaleString(); return r; }
       });
@@ -455,8 +455,8 @@ const App = (() => {
 
   // ---- guide: picture and details on top, channels down the side, time across ----
   function guide() {
-    const SPAN = 3 * 3600e3;
-    const ROW = 62;
+    const SPAN = (TV ? 4 : 3) * 3600e3;
+    const ROW = TV ? Math.round(innerHeight * 0.061) : 62; // on a TV the grid is sized by the screen
     const floor = (t) => Math.floor(t / HALF) * HALF;
     let from = floor(Date.now());
     let cat = last.guide ?? '';
@@ -489,12 +489,16 @@ const App = (() => {
         await new Promise((ok) => setTimeout(ok, 50));
       }
     };
+    // Choosing a group on the TV puts its panel away and carries on in the grid.
+    const intoGrid = async () => { for (let n = 0; n < 100 && page === 'guide' && cats.contains(document.activeElement) && !focusRow(0, Date.now()); n++) await new Promise((ok) => setTimeout(ok, 50)); };
     const mark = () => { const id = Player.active()?.ref.id; for (const r of body.querySelectorAll('.grow1')) r.classList.toggle('tuned', r.dataset.id === id); };
 
     const paintHead = () => {
       const now = Date.now();
-      head.replaceChildren(h('div.gday', null, new Date(from).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })),
-        h('div.gtimes', null, Array.from({ length: SPAN / HALF }, (_, i) => h('span', null, clock(from + i * HALF)))));
+      const day = (t, o) => new Date(t).toLocaleDateString([], { weekday: 'short', ...o });
+      const slot = (t) => (TV && new Date(t).getHours() === 0 && new Date(t).getMinutes() === 0 ? `${day(t)} ` : '') + clock(t);
+      head.replaceChildren(h('div.gday', null, day(from, { month: 'short', day: 'numeric' }), TV && from <= now && h('b', null, clock(now))),
+        h('div.gtimes', null, Array.from({ length: SPAN / HALF }, (_, i) => h('span', null, slot(from + i * HALF)))));
       line.hidden = now < from || now > from + SPAN;
       line.style.setProperty('--x', pos(now) / 100);
     };
@@ -584,7 +588,7 @@ const App = (() => {
 
     view.replaceChildren(h('div.tv', null,
       h('div.gtop1', null, info, screen),
-      h('div.gbar', null, areaButton(), h('div.grow'),
+      !TV && h('div.gbar', null, areaButton(), h('div.grow'),
         h('button.btn', { onclick: () => shift(-2), 'aria-label': 'Earlier' }, icon('left', 16)), h('button.btn', { onclick: () => shift(0) }, 'Now'), h('button.btn', { onclick: () => shift(2), 'aria-label': 'Later' }, icon('right', 16))),
       S.status.guideError && !S.status.guideAt ? h('p.note', null, `The TV guide didn't load: ${S.status.guideError}`) : null,
       h('div.gmain', null, cats, h('div.ggridw', null, head, h('div.gbody', null, body, line)))));
@@ -592,8 +596,9 @@ const App = (() => {
       const list = await call('cats', 'live');
       if (cat && cat !== '★' && !list.some((c) => c.name === cat)) cat = '';
       cats.replaceChildren(...[['★', 'Favorites'], ['', 'All channels'], ...list.map((c) => [c.name, c.name])].map(([v, t]) => h('button.cat' + (v === cat ? '.on' : ''), {
-        title: t, onclick: (e) => { cat = v; remember('guide', v); for (const b of cats.children) b.classList.remove('on'); e.currentTarget.classList.add('on'); make(); }
+        title: t, onclick: (e) => { cat = v; remember('guide', v); for (const b of cats.children) b.classList.remove('on'); e.currentTarget.classList.add('on'); make(); if (TV) intoGrid(); }
       }, h('span', null, t))));
+      if (TV) cats.append(h('button.cat.pickarea', { onclick: areaSheet }, icon('pin', 18), h('span', null, areaText())));
     };
     loadCats().then(() => { make(); settle(); });
     Player.setDock(screen);

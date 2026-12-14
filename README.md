@@ -115,7 +115,7 @@ This is made for US playlists. City stations are found from names like `ABC (KTR
 From your own TV provider. Homestand doesn't supply, sell or recommend any, so please don't open issues asking for one.
 
 **Why do some channels say "No guide info"?**
-The guide comes from your provider, and many don't cover every channel. If you have a separate XMLTV guide link, add it under **More options** when you edit the playlist.
+The guide comes from your provider, and many don't cover every channel. Homestand fills in missing US channels from a free public guide; you can turn that off in **Settings → Playlists and channels**. If you have a separate XMLTV guide link, add it under **More options** when you edit the playlist.
 
 **A channel won't play. Is it the app?**
 Try another channel first. If only one fails, it's probably offline. If they all fail, check that your subscription is active and that you're not over your provider's device limit.
@@ -137,6 +137,7 @@ Homestand connects to:
 - **Your provider,** for your playlist, guide and streams
 - **ESPN,** for scores
 - **Cinemeta, Metahub and IMDb,** for posters, descriptions, genres and ratings. Cinemeta and Metahub are sent the title or IMDb number. You can turn this off in Settings.
+- **epgshare01,** for TV listings your provider's guide is missing. It isn't sent anything about you or your playlist. You can turn this off in Settings.
 - **Add-ons you use,** which are sent the titles you open and search for. Subtitle add-ons, OpenSubtitles included, are also sent the file's name, size and fingerprint when it came from an add-on.
 
 ## Build it yourself

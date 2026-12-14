@@ -91,4 +91,5 @@ function places(channels) {
   return [...m].map(([name, count]) => ({ name, count })).sort((a, b) => (state(a.name) < state(b.name) ? -1 : 1));
 }
 
-module.exports = { inspect, pick, places, networkKey, isEvent, LINEUP };
+const known = (key) => (WANT.get(key) || {}).label || '';
+module.exports = { known, inspect, pick, places, networkKey, isEvent, LINEUP };

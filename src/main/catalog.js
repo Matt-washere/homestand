@@ -14,6 +14,7 @@ const gunzip = promisify(zlib.gunzip);
 const KINDS = ['live', 'movie', 'series'];
 const STALE = 12 * 3600e3;
 const EPG_STALE = 5 * 3600e3;
+const EPG_PART = 3600e3; // after a guide that came with channels missing
 
 let facts = { at: 0, map: {} }; // IMDb id -> { g: genres, r: rating, v: votes, y: year }
 let factsRunning = null;
@@ -118,7 +119,7 @@ async function init(cb) {
   status.factsAt = facts.at;
   rebuild();
   const g = await readGz(store.file('guide.json.gz'));
-  if (g) { epg.restore(g.list); status.guideAt = g.at; }
+  if (g) { epg.use(epg.merge([new Map(g.list)])); Object.assign(status, { guideAt: g.at || 0, guidePart: g.part, backupAt: g.backupAt, localAt: g.localAt, localFor: g.localFor }); }
   notify();
   refresh(false);
 }
@@ -192,29 +193,77 @@ async function doFreshen() {
 const strip = (l) => l.map((x) => { const r = { ...x }; for (const k of DERIVED) delete r[k]; return r; });
 
 function refreshGuide(force) {
-  if (!guideRunning) guideRunning = doGuide(force).finally(() => { guideRunning = null; });
+  if (guideRunning) wanted = true;
+  else guideRunning = doGuide(force).finally(() => { guideRunning = null; if (wanted) { wanted = false; refreshGuide(false); } });
   return guideRunning;
 }
+// A free US guide, used only to fill holes. The one for local stations is large, so it's fetched once a day.
+const BACKUP = 'https://epgshare01.online/epgshare01/epg_ripper_US2.xml.gz';
+const BACKUP_LOCAL = 'https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS1.xml.gz';
+const tries = {}; // a guide that's down isn't asked again at once
+let wanted = false; // asked for again while already running, such as a new city
 async function doGuide(force) {
-  if (!data.live.length || (!force && Date.now() - status.guideAt < EPG_STALE)) return;
-  const into = new Map();
-  let ok = 0;
+  if (!data.live.length) return;
+  const { sources, guideBackup, area: where } = store.load();
+  const now = Date.now();
+  const due = (name, at, every) => (force && name === 'own') || (now - (at || 0) > every && now - (tries[name] || 0) > Math.min(every, 1800e3));
+  const own = due('own', status.guideAt, status.guidePart ? EPG_PART : EPG_STALE);
+  const us = guideBackup && due('us', status.backupAt, 12 * 3600e3);
+  const place = guideBackup && where && where.show !== 'all' ? where.place : '';
+  const local = place && (place !== status.localFor || due('local', status.localAt, 20 * 3600e3));
+  if (!own && !us && !local) return;
   let err = '';
+  const put = (layers) => { epg.use(epg.merge(layers)); notify(); };
+  const only = (b) => new Map([...epg.all()].map(([k, l]) => [k, l.filter((p) => !!p.b === b)]));
   set({ text: 'Updating TV guide…' });
-  for (const src of store.load().sources) {
-    const c = bySource.get(src.id);
-    if (!c || !c.live.length) continue;
-    const urls = src.epgUrl ? src.epgUrl.split(/[\s,]+/).filter(Boolean) : c.epgUrls;
-    for (const u of new Set(urls)) {
-      try { await epg.loadGuide(u, src, c.live, into); ok++; } catch (e) { err = e.message; }
+  if (own) {
+    tries.own = now;
+    const layers = [];
+    for (const src of sources) {
+      const c = bySource.get(src.id);
+      if (!c || !c.live.length) continue;
+      const urls = src.epgUrl ? src.epgUrl.split(/[\s,]+/).filter(Boolean) : c.epgUrls;
+      for (const u of new Set(urls)) {
+        const into = new Map();
+        try { await epg.loadGuide(u, src, epg.ownLookup(c.live), into); layers.push(into); } catch (e) { err = e.message; }
+      }
+    }
+    if (layers.length) {
+      // Fewer channels than are already known means the provider's file came up short: look again sooner.
+      const got = new Set(layers.flatMap((m) => [...m.keys()]));
+      status.guidePart = [...epg.all().keys()].filter((k) => !got.has(k)).length > got.size * 0.1;
+      status.guideAt = Date.now();
+      put([...layers, epg.all()]);
     }
   }
-  if (ok) {
-    epg.finish(into);
-    status.guideAt = Date.now();
-    writeGz(store.file('guide.json.gz'), { at: status.guideAt, list: epg.dump() }).catch(() => {});
+  for (const [on, name, url, stations] of [[us, 'us', BACKUP], [local, 'local', BACKUP_LOCAL, true]]) {
+    if (!on) continue;
+    tries[name] = now;
+    const into = new Map();
+    const list = stations ? data.live.filter((c) => area.inspect(c).place === place) : data.live;
+    const look = epg.otherLookup(list, stations);
+    // Nothing to fill, or no US channels at all: no need to download anything.
+    const mine = only(false);
+    const ends = Date.now() + 3600e3;
+    if (![...look.names.values()].some((keys) => [...keys].some((k) => !(mine.get(k) || []).some((p) => p.e > ends)))) continue;
+    try { await epg.loadGuide(url, {}, look, into); } catch (e) { if (!status.guideAt) err = e.message; continue; }
+    for (const l of into.values()) for (const p of l) p.b = 1;
+    put([only(false), into, only(true)]);
+    if (stations) { status.localAt = Date.now(); status.localFor = place; } else status.backupAt = Date.now();
+  }
+  if (epg.all().size) {
+    const { guideAt: at, guidePart: part, backupAt, localAt, localFor } = status;
+    writeGz(store.file('guide.json.gz'), { at, part, backupAt, localAt, localFor, list: epg.dump() }).catch(() => {});
   }
   set({ text: '', guideError: err });
+}
+
+// The viewer turned the backup guide off: take its listings out again.
+function dropBackup() {
+  epg.use(new Map([...epg.all()].map(([k, l]) => [k, l.filter((p) => !p.b)]).filter(([, l]) => l.length)));
+  Object.assign(status, { backupAt: 0, localAt: 0, localFor: '' });
+  for (const k of ['us', 'local']) delete tries[k];
+  notify();
 }
 
 // ---- queries ----
@@ -326,7 +375,7 @@ async function resolve(ref) {
 }
 
 module.exports = {
-  applyArea, places: () => area.places(data.live), init, refresh, freshen, liveAge, liveAt, LIVE_STALE, refreshGuide, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
+  applyArea, places: () => area.places(data.live), init, refresh, freshen, liveAge, liveAt, LIVE_STALE, refreshGuide, dropBackup, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
   status: () => ({ ...status, accounts: Object.fromEntries([...bySource].map(([k, v]) => [k, { at: v.at, account: v.account, live: v.live.length, movie: v.movie.length, series: v.series.length }])) }),
   get: (id) => index.get(id), sourceOf, live: () => data.live, card
 };

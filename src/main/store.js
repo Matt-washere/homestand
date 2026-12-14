@@ -24,6 +24,7 @@ const DEFAULTS = {
   ffmpegDir: '',
   backupDir: '',         // folder for automatic daily backups; empty is off
   backupLinks: true,     // put playlist logins and add-on links in backups
+  guideBackup: true,     // fill holes in the provider's TV guide from a free US one
   area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
   nav: ['home', 'sports', 'guide', 'vod', 'search'], // sidebar order
   navHidden: [],

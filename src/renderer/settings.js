@@ -86,7 +86,8 @@ const makeSettings = (x) => {
     };
     return [card('Playlists', s.sources.map(src), h('div.set', null, label(s.sources.length ? 'Add another' : 'No playlist yet', s.sources.length ? '' : 'Add the M3U link or server login from your TV provider.'),
       h('div.row', null, s.sources.length > 0 && h('button.btn', { disabled: !!status.loading, onclick: () => call('refresh') }, status.loading ? 'Updating…' : 'Update now'), h('button.btn.primary', { onclick: () => x.editSource() }, 'Add playlist')))),
-    card('My channels', h('div.set', null, label(x.areaText(), `${(counts.shown || 0).toLocaleString()} of ${(counts.live || 0).toLocaleString()} channels listed. Choose a cable lineup, US only, or everything, and set your city.`), h('button.btn', { disabled: !counts.live, onclick: x.areaSheet }, 'Change')))];
+    card('My channels', h('div.set', null, label(x.areaText(), `${(counts.shown || 0).toLocaleString()} of ${(counts.live || 0).toLocaleString()} channels listed. Choose a cable lineup, US only, or everything, and set your city.`), h('button.btn', { disabled: !counts.live, onclick: x.areaSheet }, 'Change')),
+      toggle('guideBackup', 'Fill gaps in the TV guide', 'When your provider’s guide is missing US channels, get their listings from epgshare01, a free public guide. With a city chosen, local stations are about 60 MB, once a day. Nothing about you or your playlist is sent.'))];
   }
   function leagues() {
     const s = S().settings;
