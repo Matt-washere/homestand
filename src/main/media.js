@@ -69,9 +69,13 @@ const isHttp = (u) => /^https?:/i.test(u);
 const extraHeaders = (s) => { const h = Object.entries(s.headers || {}); return h.length ? ['-headers', h.map(([k, v]) => `${k}: ${v}\r\n`).join('')] : []; };
 function inputArgs(s, live) {
   if (!isHttp(s.url)) return [];
-  const a = ['-user_agent', s.userAgent, ...extraHeaders(s), '-rw_timeout', '15000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '4'];
-  // An HLS playlist is supposed to end; only a raw stream ending means the connection dropped.
-  if (live && s.info && !s.info.hls) a.push('-reconnect_at_eof', '1');
+  const a = ['-user_agent', s.userAgent, ...extraHeaders(s), '-rw_timeout', '15000000'];
+  // An HLS playlist is supposed to end; only a raw stream ending means the connection dropped. FFmpeg 9 takes a
+  // playlist's end for a dropped connection and asks for it again without pause, dozens of times a second, until
+  // the provider counts the account as over its limit. So reconnect only once we know it isn't a playlist.
+  if (!s.info || s.info.hls) return a;
+  a.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '4');
+  if (live) a.push('-reconnect_at_eof', '1');
   return a;
 }
 
@@ -151,6 +155,11 @@ async function open(ref, { url, userAgent, headers, addon }) {
   try { j = await probe(s, live); }
   catch (e) { if (mine !== opening) throw new Error('superseded'); cur = null; throw e; }
   if (mine !== opening) throw new Error('superseded');
+  // Some providers answer with a short clip that says what's wrong. Playing it as a channel would ask for it over and over.
+  if (live && /mp4/.test((j.format && j.format.format_name) || '') && +j.format.duration > 0 && +j.format.duration < 120) {
+    cur = null;
+    throw new Error('Your provider sent a short message instead of this channel. That usually means too many streams are open on your account. Stop any other devices, wait a minute, then try again.');
+  }
   const tag = (x, k) => (x.tags && (x.tags[k] || x.tags[k.toUpperCase()])) || '';
   const v = j.streams.find((x) => x.codec_type === 'video' && !(x.disposition && x.disposition.attached_pic));
   const auds = j.streams.filter((x) => x.codec_type === 'audio' && x.codec_name);
@@ -298,4 +307,4 @@ async function close() {
 }
 function stopNow() { if (cur && cur.proc) cur.proc.kill('SIGKILL'); cur = null; }
 
-module.exports = { explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, setSubs: (f) => { onSubs = f; } };
+module.exports = { explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, setSubs: (f) => { onSubs = f; } };
