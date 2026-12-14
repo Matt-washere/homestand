@@ -187,3 +187,13 @@ test('channels are found in a guide that names them differently', () => {
   const local = epg.otherLookup([ch('ABC (KTRK) Houston TX', 'abc.ktrk.houston.tx.us'), ch('TBS', 'tbs.east.us')], true);
   assert.deepEqual(find(local, 'KTRK-DT'), ['abc.ktrk.houston.tx.us']); assert.deepEqual(find(local, 'KTRK-DT2'), []); assert.equal(local.names.size, 1);
 });
+
+test('the Sports page lists only channels for the sports chosen', () => {
+  const list = (want) => sports.networks(want); const ch = ['NFL Network US', 'NHL Network US', 'ESPN US', 'Golf Channel US', 'NFL RedZone US'].map((name, i) => ({ id: 'n' + i, name, epg: '', cat: 'TV', logo: '' }));
+  const catalog = require('../src/main/catalog'); const was = [catalog.live, catalog.card]; catalog.live = () => ch; catalog.card = (c) => ({ ...c });
+  try {
+    const nfl = list(['nfl', 'ncaaf']); assert.deepEqual(nfl.networks.map((n) => n.label), ['NFL Network', 'ESPN']); assert.equal(nfl.redzone.length, 0);
+    const nhl = list(['nhl', 'redzone', 'golf']); assert.deepEqual(nhl.networks.map((n) => n.label), ['ESPN', 'NHL Network', 'Golf Channel']); assert.equal(nhl.redzone.length, 1);
+    for (const k of Object.values(sports.NETWORKS).flatMap((v) => v.split(' '))) assert.ok(sports.LEAGUES[k] || sports.EXTRAS[k], k);
+  } finally { [catalog.live, catalog.card] = was; }
+});

@@ -28,7 +28,8 @@ const DEFAULTS = {
   area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
   nav: ['home', 'sports', 'guide', 'vod', 'search'], // sidebar order
   navHidden: [],
-  leagues: ['nfl', 'ncaaf', 'nba', 'ncaam', 'mlb', 'nhl', 'epl', 'mls', 'ucl', 'ufc', 'f1']
+  leagues: ['nfl', 'ncaaf', 'nba', 'ncaam', 'mlb', 'nhl', 'epl', 'mls', 'ucl', 'ufc', 'f1'],
+  sportsExtra: ['redzone', 'golf', 'tennis'] // channels on the Sports page that don't follow from a league
 };
 const SECRET = ['sources', 'addons']; // settings that can hold logins or account keys
 const file = (n) => path.join(app.getPath('userData'), n);

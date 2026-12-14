@@ -205,7 +205,7 @@ const makeAddons = (x) => {
         g?.destroy();
         body.scrollTop = 0;
         const now = c;
-        g = new VirtualGrid(body, { ...(window.HomestandTV ? { minW: 140, height: 4 } : { minW: 178, height: 58 }), aspect: 1.5, gap: 26, render: x.posterCard, empty: 'Nothing in this catalog.', fetch: (offset, limit) => browse(now, { genre: f.genre, offset, limit }) });
+        g = new VirtualGrid(body, { ...(window.HomestandTV ? { minW: 156, height: 4 } : { minW: 206, height: 58 }), aspect: 1.5, gap: 26, render: x.posterCard, empty: 'Nothing in this catalog.', fetch: (offset, limit) => browse(now, { genre: f.genre, offset, limit }) });
       };
       x.setRefresh(() => {});
       draw();

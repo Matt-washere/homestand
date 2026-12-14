@@ -91,7 +91,8 @@ const makeSettings = (x) => {
   }
   function leagues() {
     const s = S().settings;
-    return [card('Leagues to follow', S().leagues.map((l) => row(l.name, '', h('input', { type: 'checkbox', checked: s.leagues.includes(l.id), onchange: (e) => { s.leagues = e.target.checked ? [...s.leagues, l.id] : s.leagues.filter((q) => q !== l.id); save({ leagues: s.leagues }); } }))))];
+    const pick = (key) => (l) => row(l.name, '', h('input', { type: 'checkbox', checked: s[key].includes(l.id), onchange: (e) => { s[key] = e.target.checked ? [...s[key], l.id] : s[key].filter((q) => q !== l.id); save({ [key]: s[key] }); } }));
+    return [card('Sports to follow', S().leagues.map(pick('leagues'))), card('Also show on the Sports page', S().sportsExtras.map(pick('sportsExtra')))];
   }
   // ---- backup ----
   const mb = (n) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3)).toLocaleString()} KB` : `${(n / 1e6).toFixed(n < 1e7 ? 1 : 0)} MB`);

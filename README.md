@@ -137,6 +137,7 @@ Homestand connects to:
 - **Your provider,** for your playlist, guide and streams
 - **ESPN,** for scores
 - **Cinemeta, Metahub and IMDb,** for posters, descriptions, genres and ratings. Cinemeta and Metahub are sent the title or IMDb number. You can turn this off in Settings.
+- **YouTube,** only when you press Trailer. It plays in YouTube's own embedded player.
 - **epgshare01,** for TV listings your provider's guide is missing. It isn't sent anything about you or your playlist. You can turn this off in Settings.
 - **Add-ons you use,** which are sent the titles you open and search for. Subtitle add-ons, OpenSubtitles included, are also sent the file's name, size and fingerprint when it came from an add-on.
 

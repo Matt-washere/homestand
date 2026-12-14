@@ -163,7 +163,7 @@ function episodesOf(m, type) {
 async function episodes(key) { return episodesOf(await meta(key), split(key).type).filter((e) => !e.soon); }
 
 const trailers = new Map();
-const trailerLink = (key) => (trailers.get(key) ? `https://www.youtube.com/watch?v=${trailers.get(key)}` : '');
+const trailerIds = (key) => trailers.get(key) || [];
 const minutes = (r) => { const h = /(\d+)\s*h/i.exec(r || ''); const m = /(\d+)\s*(?:m|$)/i.exec(r || ''); return (h ? h[1] * 60 : 0) + (m ? +m[1] : 0); };
 async function details(key) {
   const { type } = split(key);
@@ -171,10 +171,10 @@ async function details(key) {
   const c = card({ ...m, id: split(key).id, type }, type);
   if (store.getState().titles[key]) remember(key); // keep the saved copy current
   const pick = store.getState().picks[key];
-  const clip = [...list(m.trailerStreams).map((t) => t && t.ytId), ...list(m.trailers).map((t) => t && t.source)].find((t) => typeof t === 'string' && /^[\w-]{6,20}$/.test(t)) || '';
-  trailers.set(key, clip);
+  const clips = [...new Set([...list(m.trailerStreams).map((t) => t && t.ytId), ...list(m.trailers).map((t) => t && t.source)].filter((t) => typeof t === 'string' && /^[\w-]{6,20}$/.test(t)))].slice(0, 5);
+  trailers.set(key, clips);
   return {
-    ...c, addon: true, picked: !!pick, trailer: !!clip, plot: str(m.description, 3000), genre: c.genres.join(', '), cast: namesOf(m.cast).slice(0, 5).join(', '), director: namesOf(m.director).join(', '),
+    ...c, addon: true, picked: !!pick, trailer: clips.length > 0, plot: str(m.description, 3000), genre: c.genres.join(', '), cast: namesOf(m.cast).slice(0, 5).join(', '), director: namesOf(m.director).join(', '),
     runtime: minutes(m.runtime), back: isWeb(m.background) ? m.background : '', titleArt: isWeb(m.logo) ? m.logo : '',
     ...(c.kind === 'series' ? { eps: episodesOf(m, type).map(({ streams, ...e }) => e) } : {})
   };
@@ -386,4 +386,4 @@ function tidy() {
   for (const id of Object.keys(st.picks)) if (!keep.has(id)) delete st.picks[id];
 }
 
-module.exports = { uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, episodes, countEpisodes, counts, streamers, streams, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerLink };
+module.exports = { uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, episodes, countEpisodes, counts, streamers, streams, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };

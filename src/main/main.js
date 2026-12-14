@@ -38,7 +38,7 @@ function publicSettings() {
 }
 const boot = () => ({
   settings: publicSettings(), status: catalog.status(), counts: catalog.counts(),
-  leagues: Object.entries(sports.LEAGUES).map(([id, l]) => ({ id, name: l.name })), ffmpeg: media.check(), version: app.getVersion()
+  leagues: Object.entries(sports.LEAGUES).map(([id, l]) => ({ id, name: l.name })), sportsExtras: Object.entries(sports.EXTRAS).map(([id, name]) => ({ id, name })), ffmpeg: media.check(), version: app.getVersion()
 });
 
 // Episodes of a show, or null when the provider can't list them right now.
@@ -227,7 +227,7 @@ const handlers = {
   sports: async (ymd) => sports.day(ymd, store.load().leagues),
   // Looks for game channels added since the list was last loaded. Says whether there's anything new.
   'sports:fresh': async () => { const changed = catalog.liveAge() > catalog.LIVE_STALE && await catalog.freshen(); return { changed, at: catalog.liveAt() }; },
-  'sports:networks': () => sports.networks(),
+  'sports:networks': () => { const s = store.load(); return sports.networks([...s.leagues, ...s.sportsExtra]); },
   'sports:channels': (g) => sports.channelsFor(g),
   'settings:save': (p) => {
     const { sources, addons: _a, vodMode, ...rest } = p; // these have their own calls below
@@ -266,7 +266,8 @@ const handlers = {
   'vod:streamers': (ref) => vod.streamers(ref),
   'vod:streams': (q) => vod.streams(q),
   'vod:because': () => (viaAddons() ? vod.because() : null),
-  'vod:trailer': (id) => { const u = vod.trailerLink(id); if (u) shell.openExternal(u); },
+  'vod:trailer': (id) => vod.trailerIds(id).map((v) => media.trailer(v)),
+  'vod:trailer:web': (id) => { const [v] = vod.trailerIds(id); if (v) shell.openExternal(`https://www.youtube.com/watch?v=${v}`); },
   'vod:web': (n) => { const u = vod.webLink(n); if (u) shell.openExternal(u); },
   'addon:add': async (link) => { const name = await addons.install(link); return { ...boot(), name }; },
   'addon:remove': (id) => { addons.remove(id); return boot(); },
@@ -313,12 +314,14 @@ const handlers = {
 
 const applyZoom = () => { if (win && !win.isDestroyed()) win.webContents.setZoomFactor(Math.min(2, Math.max(0.5, +store.load().zoom || 1))); };
 
+// Minimize, maximize and close only show while the pointer is along the top of the window.
+const buttons = (shown) => ({ color: '#00000000', symbolColor: shown ? '#d7dae0' : '#00000000', height: 40 });
 function createWindow() {
   win = new BrowserWindow({
     width: 1440, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0a0b0d', title: 'Homestand', 
     ...(process.env.HOMESTAND_HIDDEN ? { show: false, x: -5000, y: 0 } : {}), // off-screen for tests
     icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
-    titleBarStyle: 'hidden', titleBarOverlay: { color: '#00000000', symbolColor: '#d7dae0', height: 40 },
+    titleBarStyle: 'hidden', titleBarOverlay: buttons(false),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false }
   });
   if (process.env.HOMESTAND_HIDDEN) { win.setPosition(-5000, 0); win.showInactive(); }
@@ -347,6 +350,7 @@ app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
 function watchCursor() {
   let last = '';
   let wasNear = false;
+  let wasInside = false;
   setInterval(() => {
     if (!win || win.isDestroyed() || !win.isVisible() || win.isMinimized()) return;
     const p = screen.getCursorScreenPoint();
@@ -356,8 +360,10 @@ function watchCursor() {
     const key = p.x + ',' + p.y;
     const moved = key !== last;
     last = key;
-    if ((inside && moved) || near !== wasNear) send('cursor', { near, moved: inside && moved });
+    if ((inside && moved) || near !== wasNear || inside !== wasInside) send('cursor', { near, moved: inside && moved, left: wasInside && !inside });
+    if (near !== wasNear && win.setTitleBarOverlay) win.setTitleBarOverlay(buttons(near));
     wasNear = near;
+    wasInside = inside;
   }, 120);
 }
 

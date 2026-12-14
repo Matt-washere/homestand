@@ -9,8 +9,12 @@ const makeTitle = (x) => {
   const part = (p) => p && !p.done && p.pos > 20;
   const left = (p) => { const m = Math.max(1, Math.round((p.dur - p.pos) / 60)); return m < 60 ? `${m} min left` : `${Math.floor(m / 60)} h ${m % 60} min left`; };
 
-  // sourceFor: the episode (or movie) to open the list of sources for
-  async function details(kind, id, seasonWas, scroll, sourceFor) {
+  // When anything was last watched, to tell whether the player got anywhere before it was left.
+  const newest = (P) => Math.max(0, ...Object.values(P).map((p) => p.ts || 0));
+
+  // sourceFor: the episode (or movie) to open the list of sources for.
+  // since: back from the player. If something newer was watched, show the episode list at that episode instead.
+  async function details(kind, id, seasonWas, scroll, sourceFor, since) {
     const back = x.page();
     const close = () => { box.remove(); view.classList.remove('under'); refresh = null; if (['mylist', 'home', 'vod'].includes(x.page())) x.refreshPage(); };
     document.querySelector('.details')?.remove();
@@ -24,6 +28,7 @@ const makeTitle = (x) => {
     kind = d.kind || kind;
     const eps = d.eps || [];
     const P = d.progress || {};
+    if (since != null && newest(P) > since && eps.length) seasonWas = sourceFor = undefined;
     let at = eps.length ? upTo(d) : 0;
     let on = -1; // the episode whose sources are showing
 
@@ -55,16 +60,16 @@ const makeTitle = (x) => {
       const resume = part(p);
       const main = [];
       if (kind === 'movie' || on >= 0) {
-        if (can && !e?.soon) main.push(h('button.btn.primary', { onclick: start(resume ? p.pos : 0) }, icon('play', 18), resume ? 'Resume' : 'Play', resume && h('span.left', null, left(p))));
+        if (can && !e?.soon) main.push(h('button.btn.primary.gogreen', { onclick: start(resume ? p.pos : 0) }, icon('play', 18), resume ? 'Resume' : 'Play', resume && h('span.left', null, left(p))));
         if (can && resume) main.push(h('button.btn', { onclick: start(0) }, 'Start over'));
       } else if (eps.length) {
         const n = eps[at];
         const np = P[n.id];
-        main.push(h('button.btn.primary', { onclick: () => (can ? playEpisode(d, at, part(np) ? np.pos : 0) : askSource(at)) }, icon('play', 18),
+        main.push(h('button.btn.primary.gogreen', { onclick: () => (can ? playEpisode(d, at, part(np) ? np.pos : 0) : askSource(at)) }, icon('play', 18),
           `${part(np) ? 'Resume' : eps.some((q) => P[q.id]) ? 'Continue' : 'Play'} S${n.s} E${n.e}`, part(np) && h('span.left', null, left(np))));
       }
       return h('div.row.acts', null, main,
-        d.trailer && h('button.btn', { title: window.HomestandTV ? 'Opens in YouTube' : 'Opens on YouTube in your browser', onclick: () => call('vod:trailer', id) }, icon('clap', 18), 'Trailer'),
+        d.trailer && h('button.btn', { onclick: () => Trailer.open(id, d.name) }, icon('clap', 18), 'Trailer'),
         h('div.actg', null,
           toggle('lib', d.fav ? 'Remove from Library' : 'Add to Library', d.fav, async () => { d.fav = await call('fav', { kind, id }); paint(); toast(d.fav ? 'Added to your Library' : 'Removed from your Library'); }, true),
           key && !e?.soon && toggle('eye', p?.done ? 'Mark unwatched' : 'Mark watched', p?.done, () => setWatched([e], !p?.done), true)),
@@ -153,9 +158,9 @@ const makeTitle = (x) => {
       if (scroll != null) list.scrollTop = scroll; else list.querySelector('.cur')?.scrollIntoView({ block: 'center' });
     }
     if (sourceFor && sourceFor !== id) { const i = eps.findIndex((e) => e.id === sourceFor); if (i >= 0) askSource(i); }
-    refresh = () => details(kind, id, season, null, on >= 0 ? eps[on].id : undefined);
+    refresh = (played) => details(kind, id, season, null, on >= 0 ? eps[on].id : undefined, played ? newest(P) : undefined);
     x.onLeave(() => { refresh = null; view.classList.remove('under'); });
   }
   const closeIt = () => { const b = document.querySelector('.details .backb'); if (b) b.click(); return !!b; };
-  return { details, close: closeIt, refresh: () => { if (!refresh || !document.querySelector('.details')) return false; refresh(); return true; } };
+  return { details, close: closeIt, refresh: (played) => { if (!refresh || !document.querySelector('.details')) return false; refresh(played); return true; } };
 };

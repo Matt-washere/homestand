@@ -171,22 +171,31 @@ function channelsFor(g) {
 }
 
 // The channels sports fans go looking for by name, best version of each first.
-const NETWORKS = ['NFL Network', 'ESPN', 'ESPN2', 'ESPNU', 'FS1', 'FS2', 'TNT', 'TBS', 'USA Network', 'NBA TV', 'MLB Network', 'MLB Strike Zone', 'NHL Network', 'CBS Sports Network', 'Big Ten Network', 'SEC Network', 'ACC Network', 'Golf Channel', 'Tennis Channel'];
+// Each is listed only for someone who follows a league it's known for.
+const NETWORKS = {
+  'NFL Network': 'nfl', ESPN: 'nfl ncaaf nba wnba ncaam mlb nhl ufc laliga', ESPN2: 'ncaaf nba wnba ncaam mlb nhl ufc laliga', ESPNU: 'ncaaf ncaam', FS1: 'ncaaf ncaam mlb mls', FS2: 'ncaaf ncaam mlb mls',
+  TNT: 'nhl mlb ncaaf ncaam', TBS: 'mlb ncaam', 'USA Network': 'epl wnba ncaam', 'NBA TV': 'nba wnba', 'MLB Network': 'mlb', 'MLB Strike Zone': 'mlb', 'NHL Network': 'nhl',
+  'CBS Sports Network': 'ncaaf ncaam ucl seriea', 'Big Ten Network': 'ncaaf ncaam', 'SEC Network': 'ncaaf ncaam', 'ACC Network': 'ncaaf ncaam', 'Golf Channel': 'golf', 'Tennis Channel': 'tennis'
+};
+const EXTRAS = { redzone: 'NFL RedZone', golf: 'Golf Channel', tennis: 'Tennis Channel' };
 const ALIASES = { ESPN2: ['espn 2'], ESPNU: ['espn u'], FS1: ['fox sports 1'], FS2: ['fox sports 2'], 'MLB Strike Zone': ['mlb network strike zone'], 'Big Ten Network': ['btn'], 'CBS Sports Network': ['cbssn'] };
-function networks() {
+// wanted: the league and extra ids the viewer chose
+function networks(wanted) {
+  const picked = new Set(wanted);
   const plain = (s) => norm(s).replace(/ (hd|fhd|uhd|sd|4k|hevc|60fps|raw) /g, ' ').trim();
   const home = / (us|usa|east us|east)$/;
   const all = catalog.live().map((c) => [plain(c.name), c]);
   const list = [];
-  for (const n of NETWORKS) {
+  for (const [n, known] of Object.entries(NETWORKS)) {
+    if (!known.split(' ').some((l) => picked.has(l))) continue;
     const want = [plain(n), ...(ALIASES[n] || [])];
     const hit = all.map(([p, c]) => [want.includes(p) ? 1 : want.includes(p.replace(home, '')) ? 2 : 0, c]).filter((x) => x[0]).sort((a, b) => b[0] - a[0])[0];
     if (hit) list.push({ ...catalog.card(hit[1]), label: n });
   }
   // "NFL RedZone US" first, then plain RedZone feeds, then multi-game boxes that include it.
   const rank = (p) => (/^nfl red ?zone( us| usa)?$/.test(p) ? (home.test(p) ? 0 : 1) : / [a-z]+ (at|vs|v) /.test(p) || (p.match(/ [a-z]{2,3} [a-z]{2,3} /g) || []).length > 1 ? 3 : 2);
-  const redzone = all.filter(([p]) => /\bred ?zone\b/.test(p)).sort((a, b) => rank(a[0]) - rank(b[0])).slice(0, 12).map(([, c]) => catalog.card(c));
+  const redzone = !picked.has('redzone') ? [] : all.filter(([p]) => /\bred ?zone\b/.test(p)).sort((a, b) => rank(a[0]) - rank(b[0])).slice(0, 12).map(([, c]) => catalog.card(c));
   return { redzone, networks: list };
 }
 
-module.exports = { networks, LEAGUES, day, channelsFor, shape, teamIn, norm };
+module.exports = { networks, NETWORKS, EXTRAS, LEAGUES, day, channelsFor, shape, teamIn, norm };

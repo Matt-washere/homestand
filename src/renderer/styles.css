@@ -3,7 +3,7 @@
 :root {
   --bg: #0c0d18; --panel: #141627; --card: #1b1e31; --card2: #262a42; --line: #2c304a;
   --text: #f1f2f8; --dim: #a2a7bd; --blue: #4f8dff; --blue-ink: #ffffff; --live: #ff5d62;
-  --r: 12px; --nav: 84px; --bar: 80px;
+  --r: 12px; --nav: 96px; --bar: 80px;
   color-scheme: dark;
   font: 500 14px/1.45 Jakarta, 'Segoe UI', sans-serif;
 }
@@ -449,8 +449,8 @@ body:has(.details) #topbar, .watching #topbar { display: none; }
 .cont .pbar i { background: #fff; border-radius: 3px; }
 
 .hero { position: relative; height: clamp(460px, 68vh, 820px); margin: 0 -34px 26px -24px; display: flex; align-items: flex-end; }
-.hpic { position: absolute; inset: 0 0 -40px -84px; overflow: hidden; -webkit-mask: linear-gradient(#000 55%, #0000 98%); mask: linear-gradient(#000 55%, #0000 98%); pointer-events: none; }
-.hpic img { position: absolute; inset: 0; object-fit: cover; object-position: center 22%; opacity: 0; transition: opacity .6s; }
+.hpic { position: absolute; inset: 0 0 -40px calc(-1 * var(--nav)); overflow: hidden; -webkit-mask: linear-gradient(#000 55%, #0000 98%); mask: linear-gradient(#000 55%, #0000 98%); pointer-events: none; }
+.hpic img { position: absolute; inset: 0; object-fit: cover; object-position: center 22%; opacity: 0; transition: opacity 1.4s ease; }
 .hpic img.in { opacity: 1; }
 .hpic::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, #0b0c16f2, #0b0c16a6 32%, #0b0c1600 66%), linear-gradient(#0b0c1699, #0b0c1600 18%); }
 .htext { position: relative; padding: 0 24px; width: min(600px, 60%); display: flex; flex-direction: column; gap: 16px; }
@@ -639,6 +639,8 @@ textarea { width: 100%; resize: vertical; font: inherit; color: inherit; padding
 .blurnew .fresh img { filter: blur(16px); }
 .blurnew .fresh { overflow: hidden; }
 .dinfo .acts { gap: 12px; }
+.btn.gogreen { background: #1c9d56; color: #fff; }
+.btn.gogreen:hover { background: #22b365; }
 .dinfo .acts .btn { padding: 8px 24px; gap: 10px; }
 .left { padding-left: 12px; margin-left: 2px; border-left: 1px solid #ffffff59; font-weight: 500; opacity: .9; }
 .actg { display: flex; border-radius: 99px; background: #ffffff1c; padding: 0 4px; }
@@ -705,3 +707,69 @@ kbd { min-width: 34px; padding: 7px 11px; border-radius: 8px; background: #fffff
 .addr { font-size: 21px; user-select: text; }
 .pbar.wide { position: static; width: 100%; height: 8px; border-radius: 4px; background: #ffffff24; overflow: hidden; }
 .pbar.wide i { display: block; height: 100%; background: var(--blue); }
+
+/* ===== trailer ===== */
+#trailer { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; outline: none; }
+#trailer[hidden] { display: none; }
+#trailer header { flex: none; display: flex; align-items: center; gap: 18px; padding: 12px 150px 12px 20px; -webkit-app-region: drag; }
+#trailer header .btn { -webkit-app-region: no-drag; }
+#trailer header b { font-size: 17px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.trpic { position: relative; flex: 1; min-height: 0; }
+.trpic iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+.trnote { position: absolute; inset: auto 0 12%; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 14px; font-size: 17px; }
+.trnote[hidden] { display: none; }
+
+/* ===== choosing sports ===== */
+.sportpick { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 6px; }
+.sport { display: inline-flex; align-items: center; gap: 9px; }
+.sport .i { opacity: .18; }
+.sport.on { background: #2f6fe8; color: #fff; }
+.sport.on .i { opacity: 1; }
+.pickhead { margin-top: 16px; font-size: 15px; }
+#sheet:has(.sportpick) > .btn.primary { margin-top: 18px; }
+
+/* ===== sidebar: large, spread-out icons on a see-through strip; the one pointed at says what it is ===== */
+#nav, #nav:hover, #nav:focus-within { --tile: clamp(50px, 9.4vh, 88px); width: var(--nav); padding: 16px 10px 10px; background: linear-gradient(90deg, #0a0b1466, #0a0b1400); box-shadow: none; transition: none; }
+#nav .brand { justify-content: center; padding: 0 0 1.4vh; }
+#nav .brand img { width: 44px; height: 44px; }
+#nav .brand span { display: none; }
+#nav .navlist { gap: 0; }
+#nav .navb, #nav .navb.sub { position: relative; height: var(--tile); padding: 0; justify-content: center; gap: 0; border-radius: 14px; color: #8e94ae; transition: color .15s; }
+#nav .navb::before { content: ''; position: absolute; inset: 2px 0; border-radius: 14px; background: #ffffff17; opacity: 0; transition: opacity .15s; }
+#nav .navb .i, #nav .navb.sub .i { position: relative; width: 30px; height: 30px; flex: none; transition: transform .15s; }
+#nav .navb span { position: absolute; left: 0; right: 0; bottom: calc(50% - 31px); text-align: center; font-size: 12.5px; font-weight: 600; line-height: 1.2; opacity: 0; transition: opacity .15s; }
+#nav .navb:hover, #nav .navb:focus-visible { color: #fff; background: none; }
+#nav .navb.on, #nav .navb.on:hover { color: var(--blue); background: none; }
+#nav .navb:hover::before, #nav .navb:focus-visible::before { opacity: 1; }
+#nav .navb:hover .i, #nav .navb:focus-visible .i { transform: translateY(-9px); }
+#nav .navb:hover span, #nav .navb:focus-visible span { opacity: 1; }
+#nav .navstatus { position: absolute; left: 8px; right: 8px; bottom: 6px; white-space: normal; font-size: 10.5px; text-align: center; padding: 0; min-height: 0; }
+
+/* ===== artwork that breathes: a slow zoom, and a long fade from one title to the next ===== */
+@keyframes drift { from { transform: scale(1.01); } to { transform: scale(1.1) translate(-.8%, -.6%); } }
+.hpic img, .backdrop { transform-origin: 60% 35%; will-change: transform; animation: drift 16s ease-in-out infinite alternate; }
+.hpic img.away { animation-direction: alternate-reverse; }
+.backdrop { animation-duration: 22s; }
+.watching .hpic img, .watching .backdrop, .trailing .hpic img, .trailing .backdrop { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) { .hpic img, .backdrop { animation: none; } }
+
+/* ===== posters: larger, and they pop when pointed at ===== */
+.poster, .cont { width: 226px; }
+.cplay { top: calc(226px * .75 - 28px); }
+.cont .pbar { top: calc(226px * 1.5 - 20px); }
+.pwrap, .cont .hit { transition: transform .24s cubic-bezier(.2, 1.5, .4, 1); transform-origin: 50% 45%; }
+.pimg, .cimg { transition: box-shadow .2s; }
+.poster:hover, .cont:hover, .poster:focus-within, .cont:focus-within { z-index: 2; }
+.poster:hover .pwrap, .poster:has(.hit:focus-visible) .pwrap { transform: scale(1.08); }
+.cont:hover .hit, .cont .hit:focus-visible { transform: scale(1.06); }
+.poster:hover .pimg, .cont:hover .cimg { box-shadow: 0 14px 34px #000a; }
+.poster .pname, .poster .pyear { position: relative; transition: transform .24s; }
+.poster:hover .pname, .poster:hover .pyear { transform: translateY(9px); }
+.strip, .page .strip, .board .strip { padding: 24px 16px 20px; margin: -24px -16px -20px; }
+.hrow header { position: relative; z-index: 3; }
+@media (prefers-reduced-motion: reduce) { .pwrap, .cont .hit, .poster .pname, .poster .pyear { transition: none; } }
+
+/* ===== pages run underneath the sidebar: artwork reaches the edge of the window, and rows fade out there ===== */
+.page { margin-left: calc(-1 * var(--nav)); padding-left: calc(var(--nav) + 24px); }
+.onboard .vscroll { margin-left: calc(-1 * var(--nav)); padding-left: var(--nav); }
+.page .strip, .board .strip { margin-left: calc(-24px - var(--nav)); padding-left: calc(var(--nav) + 24px); -webkit-mask: linear-gradient(90deg, #0000 calc(var(--nav) * .4), #000 calc(var(--nav) + 8px)); mask: linear-gradient(90deg, #0000 calc(var(--nav) * .4), #000 calc(var(--nav) + 8px)); }

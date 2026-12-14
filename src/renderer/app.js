@@ -42,7 +42,7 @@ const App = (() => {
       }, b(id), CHILD[id] && b(CHILD[id], '.sub'));
       return g;
     }));
-    $('nav').replaceChildren(h('div.brand', null, h('img', { src: 'logo.png', alt: '' }), h('span', null, 'Homestand')), list, h('div.grow.dragwin'), b('settings'), h('div.navstatus', null, S.status.text || ''));
+    $('nav').replaceChildren(h('div.brand', null, h('img', { src: 'logo.png', alt: '' }), h('span', null, 'Homestand')), list, b('settings'), h('div.grow.dragwin'), h('div.navstatus', null, S.status.text || ''));
   }
   function go(id, arg) {
     for (const f of cleanup) f();
@@ -113,8 +113,9 @@ const App = (() => {
     star(it)), { kind: it.kind, id: it.id, it });
   const posterCard1 = (it) => posterCard(it);
   const tagged = (it) => posterCard(it, { tag: true });
+  // Opens the title's page, where Resume is one press away, so there's an episode list to come back to.
   const contCard = (p, redraw) => about(h('div.cont', null,
-    h('button.hit', { title: p.title, onclick: () => resume(p) }, art(p.logo, p.title, 'cimg'),
+    h('button.hit', { title: p.title, onclick: () => details(p.ref.show ? 'series' : 'movie', p.ref.show || p.ref.id) }, art(p.logo, p.title, 'cimg'),
       h('span.cplay', null, icon('play', 24)), h('div.pbar', null, h('i', { style: `width:${p.dur ? p.pos / p.dur * 100 : 0}%` })), h('div.pname', null, p.title),
       h('div.pyear', null, p.ref.show ? (p.pos ? p.sub : `Next: ${p.sub}`) : `${hms(p.dur - p.pos)} left`)),
     h('button.star.x', { title: 'Remove from this row. Your place is kept.', 'aria-label': `Remove ${p.title} from this row`, onclick: async () => { await call('hide', p.id); redraw(); } }, icon('close', 14))), { kind: p.kind, id: p.id, it: { name: p.title, logo: p.logo }, note: p.ref.show ? (p.pos ? p.sub : `Next: ${p.sub}`) : `${hms(p.dur - p.pos)} left` });
@@ -134,12 +135,6 @@ const App = (() => {
     };
   }
   const playEpisode = (show, i, at, pick) => { const x = episode(show, i, pick); if (x) Player.play(x.ref, x.meta, at); else toast(`This episode comes out ${new Date(show.eps[i].soon).toLocaleDateString([], { dateStyle: 'medium' })}.`); };
-  async function resume(p) {
-    if (!p.ref.show) { Player.play(p.ref, { title: p.title, sub: p.sub, logo: p.logo }, p.pos); return; }
-    const d = await call('details', { kind: 'series', id: p.ref.show });
-    const i = d.eps.findIndex((e) => e.id === p.ref.id);
-    if (i < 0) toast('That episode is no longer in your playlist.'); else playEpisode(d, i, p.pos);
-  }
 
   // ---- search box, on every page ----
   let lastSearch = '';
@@ -153,7 +148,8 @@ const App = (() => {
   // ---- banner ----
   async function watch(kind, id) {
     const d = await call('details', { kind, id });
-    if (d.addon && !d.picked) { details(kind, id); return; } // nothing chosen before, so choose now
+    details(kind, id); // underneath, so leaving the player lands on the title
+    if (d.addon && !d.picked) return; // nothing chosen before, so choose now
     if (kind === 'movie') { const p = d.progress[id]; playMovie(d, p && !p.done && p.pos > 20 ? p.pos : 0); return; }
     if (!d.eps.length) { toast('Your provider lists no episodes for this show.'); return; }
     const i = upTo(d);
@@ -197,9 +193,9 @@ const App = (() => {
       segs.forEach((s) => s.classList.remove('on'));
       void el.offsetWidth; // restart the bar even when only one title is shown
       segs[at].classList.add('on');
-      const img = d.back ? h('img', { src: d.back, alt: '', draggable: false }) : h('span');
+      const img = d.back ? h('img' + (turn % 2 ? '' : '.away'), { src: d.back, alt: '', draggable: false }) : h('span');
       img.onerror = () => img.remove();
-      img.onload = () => { img.classList.add('in'); setTimeout(() => { while (pic.children.length > 1 && pic.lastChild === img) pic.firstChild.remove(); }, 700); };
+      img.onload = () => { img.classList.add('in'); setTimeout(() => { while (pic.children.length > 1 && pic.lastChild === img) pic.firstChild.remove(); }, 1500); };
       pic.append(img);
       const name = h('h1', null, d.name);
       if (d.titleArt) { const a = h('img.tart', { src: d.titleArt, alt: d.name, draggable: false }); a.onload = () => name.replaceChildren(a); }
@@ -330,7 +326,7 @@ const App = (() => {
       body.scrollTop = 0;
       const sort = f.sort || (facets.votes ? 'hot' : '');
       g = new VirtualGrid(body, {
-        ...(TV ? { minW: 140, height: 4 } : { minW: 178, height: 58 }), aspect: 1.5, gap: 26, render: f.kind === 'vod' ? tagged : posterCard1, empty: `No ${NAME[f.kind]} match these filters.`,
+        ...(TV ? { minW: 156, height: 4 } : { minW: 206, height: 58 }), aspect: 1.5, gap: 26, render: f.kind === 'vod' ? tagged : posterCard1, empty: `No ${NAME[f.kind]} match these filters.`,
         fetch: async (offset, limit) => { const r = await api.call('list', { ...f, sort, q, offset, limit }); count.textContent = `${r.total.toLocaleString()} ${NAME[f.kind]}`; return r; }
       });
     };
@@ -674,6 +670,26 @@ const App = (() => {
     const f = await api.call('sports:fresh').catch(() => ({}));
     await show(false, f.at);
   }
+  // Which sports to follow, and the channels that don't belong to one. Each device keeps its own choice.
+  function sportsSheet() {
+    const s = S.settings;
+    const before = JSON.stringify([s.leagues, s.sportsExtra]);
+    const chips = (key, all) => h('div.sportpick', null, all.map((l) => {
+      const b = h('button.btn.sport', { 'aria-pressed': String(s[key].includes(l.id)), onclick: async () => {
+        const on = !s[key].includes(l.id);
+        s[key] = on ? [...s[key], l.id] : s[key].filter((q) => q !== l.id);
+        b.classList.toggle('on', on);
+        b.setAttribute('aria-pressed', String(on));
+        await call('settings:save', { [key]: s[key] });
+      } }, icon('check', 14), l.name);
+      b.classList.toggle('on', s[key].includes(l.id));
+      return b;
+    }));
+    openSheet(h('h2', null, 'Choose your sports'), h('p.dim', null, 'Games, scores and the channels along the top follow what you pick here.'), chips('leagues', S.leagues),
+      h('h3.pickhead', null, 'Also show'), chips('sportsExtra', S.sportsExtras), h('button.btn.primary', { onclick: () => sheet.close() }, 'Done'));
+    sheet.addEventListener('close', () => { if (page === 'sports' && before !== JSON.stringify([s.leagues, s.sportsExtra])) go('sports'); }, { once: true });
+  }
+
   function sports() {
     api.call('used', 'sports');
     let day = new Date();
@@ -709,7 +725,7 @@ const App = (() => {
         list();
       } catch (e) { if (!silent) body.replaceChildren(h('div.empty', null, e.message)); }
     };
-    view.replaceChildren(h('div.page.sports', null, h('header.bar1', null, h('h1', null, 'Sports'), h('div.grow'), h('button.link', { onclick: () => go('settings', 'leagues') }, 'Choose leagues')), pinned, days, chips, body));
+    view.replaceChildren(h('div.page.sports', null, h('header.bar1', null, h('h1', null, 'Sports'), h('div.grow'), h('button.btn', { onclick: sportsSheet }, icon('cog', 16), 'Choose your sports')), pinned, days, chips, body));
     body.replaceChildren(h('div.spin.inline'));
     const pins = async () => {
       const n = await api.call('sports:networks').catch(() => null);
@@ -836,6 +852,7 @@ const App = (() => {
     if (e.ctrlKey && (e.key === 'k' || e.key === 'f')) { e.preventDefault(); if (Player.isFull()) Player.key({ key: 'Escape' }); go('search'); return; }
     if (e.ctrlKey && ['+', '=', '-', '_', '0'].includes(e.key)) { e.preventDefault(); zoom(e.key === '0' ? 0 : e.key === '-' || e.key === '_' ? -1 : 1); return; }
     if (sheet.open || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (Trailer.info().open && (e.key === 'Escape' || (e.key !== 'Enter' && e.key !== 'Tab' && e.target.tagName !== 'INPUT'))) { if (Trailer.press(e.key)) e.preventDefault(); return; }
     if (Player.key(e)) { e.preventDefault(); return; }
     if (e.key === 'F11') { e.preventDefault(); api.call('fullscreen'); }
     if (e.key === 'Escape') Title.close();
@@ -861,7 +878,7 @@ const App = (() => {
   }
   // Back from the player: show updated progress and "continue watching".
   function resumed() {
-    if (Title.refresh()) return;
+    if (Title.refresh(true)) return;
     if (page === 'home' || page === 'mylist') setTimeout(() => refreshPage?.(), 60);
   }
 

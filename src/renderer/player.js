@@ -424,13 +424,14 @@ const Player = (() => {
   bar.addEventListener('pointerup', (e) => { if (dragging) { dragging = false; if (canSeek()) sp.seek(at(e) * now.info.duration); paint(); } });
   bar.addEventListener('pointercancel', () => { dragging = false; });
 
+  const hide = () => { if (sp.wantPlay && menu.hidden && drawer.hidden && err.hidden && !dragging) root.classList.add('idle'); };
   function poke() {
     root.classList.remove('idle');
     clearTimeout(hideT);
-    hideT = setTimeout(() => { if (sp.wantPlay && menu.hidden && drawer.hidden && err.hidden && !dragging) root.classList.add('idle'); }, 2800);
+    hideT = setTimeout(hide, controls.matches(':hover') || top.matches(':hover') ? 3500 : 1400); // longer while the pointer rests on something
   }
   root.addEventListener('mousemove', poke);
-  api.on('cursor', (c) => { if (c.moved && isFull()) poke(); });
+  api.on('cursor', (c) => { if (c.moved && isFull()) poke(); if (c.left && isFull()) { clearTimeout(hideT); hideT = setTimeout(hide, 150); } }); // gone as soon as the pointer leaves the window
   root.addEventListener('click', () => {
     if (!isFull()) { mini(false); return; }
     if (!menu.hidden || !drawer.hidden) { menu.hidden = true; closeDrawer(); return; }

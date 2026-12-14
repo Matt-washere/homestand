@@ -135,6 +135,7 @@ function addPrefs(d) {
     patch[k] = v;
   }
   if (d.device !== process.platform) delete patch.zoom; // a TV and a PC want different sizes
+  if (patch.sportsExtra) patch.sportsExtra = patch.sportsExtra.filter((l) => Object.hasOwn(sports.EXTRAS, l));
   if (patch.leagues) patch.leagues = patch.leagues.filter((l) => Object.hasOwn(sports.LEAGUES, l));
   for (const k of ['nav', 'navHidden']) if (patch[k]) patch[k] = patch[k].filter((x) => typeof x === 'string');
   if (patch.vodMode === 'addons' ? !store.load().addons.length : patch.vodMode !== 'playlist') delete patch.vodMode;
