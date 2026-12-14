@@ -47,6 +47,10 @@ function initLength(buf) {
   return 0;
 }
 
+// Live video arrives in uneven chunks. Playing right at the front edge means stopping whenever one is late,
+// so keep some seconds in hand, and more on a channel that has run dry before.
+const CUSHION = { start: 6, most: 22, step: 5 };
+
 class StreamPlayer {
   // on: { busy(bool), error(msg), ended(), playing() }
   constructor(video, on) {
@@ -60,7 +64,7 @@ class StreamPlayer {
     setInterval(() => this.tick(), 250);
   }
   load(src, opts = {}) {
-    Object.assign(this, { src, tc: false, retries: 0, audio: opts.audio ?? -1, sub: opts.sub ?? -1, quality: opts.quality ?? -1, sdr: opts.sdr ?? true, wantPlay: true });
+    Object.assign(this, { src, tc: false, retries: 0, audio: opts.audio ?? -1, sub: opts.sub ?? -1, quality: opts.quality ?? -1, sdr: opts.sdr ?? true, wantPlay: true, cushion: CUSHION.start });
     this.run(opts.start || 0);
   }
   stop() {
@@ -103,13 +107,13 @@ class StreamPlayer {
     const b = this.v.buffered;
     this.wantPlay = true;
     if (this.done || !b.length) { this.run(0); return; }
-    this.v.currentTime = Math.max(b.start(0), b.end(b.length - 1) - 3);
+    this.v.currentTime = Math.max(b.start(0), b.end(b.length - 1) - this.cushion);
     this.play();
   }
   play() {
     this.wantPlay = true;
     if (this.src?.live && this.done) this.run(0);
-    else this.v.play().catch(() => {});
+    else if (!this.holding) this.v.play().catch(() => {});
   }
   pause() { this.wantPlay = false; this.v.pause(); }
   setTracks({ audio = this.audio, sub = this.sub, quality = this.quality, sdr = this.sdr }) {
@@ -144,9 +148,9 @@ class StreamPlayer {
     clearTimeout(this.again);
     this.ctl?.abort();
     const ctl = this.ctl = new AbortController();
-    Object.assign(this, { done: false, primed: false, dropped: null, target: s.live ? null : start });
+    Object.assign(this, { done: false, primed: false, holding: false, firstAt: 0, dropped: null, target: s.live ? null : start });
     this.on.busy(true);
-    if (!s.sidecar) for (const tr of v.textTracks) {
+    if (!s.sidecar && !this.keepCues) for (const tr of v.textTracks) {
       tr.mode = 'hidden';
       for (const c of [...(tr.cues || [])]) tr.removeCue(c);
     }
@@ -232,7 +236,10 @@ class StreamPlayer {
     if (!this.primed) {
       if (!b.length) return;
       if (s.live) {
-        if (b.end(0) - b.start(0) < 2 && !this.done) return;
+        this.firstAt = this.firstAt || Date.now();
+        const got = b.end(0) - b.start(0);
+        // Most channels send several seconds at once. Don't keep someone waiting long for one that doesn't.
+        if (got < this.cushion && !(got >= 2 && Date.now() - this.firstAt > 4000) && !this.done) return;
         v.currentTime = b.start(0) + 0.05;
       } else {
         let a = this.ahead();
@@ -251,12 +258,28 @@ class StreamPlayer {
     }
     const a = this.ahead();
     if (Date.now() - this.goodSince > 10000 && a > 1) this.retries = 0;
-    if (!v.paused && a < 0.3) {
+    if ((!v.paused || this.holding) && a < 0.3) {
       for (let i = 0; i < b.length; i++) {
-        if (b.start(i) > v.currentTime && b.start(i) - v.currentTime < 3) { v.currentTime = b.start(i) + 0.02; return; }
+        if (b.start(i) > v.currentTime && (this.holding || b.start(i) - v.currentTime < 3)) { v.currentTime = b.start(i) + 0.02; return; }
       }
     }
     if (s.live && this.done && this.wantPlay && a < 1) { this.goodSince = Date.now(); this.retry(0, 'This channel stopped sending video.'); return; }
+    if (s.live && this.holding) {
+      if (a < this.cushion && !this.done) return;
+      this.holding = false;
+      this.wasStalled = false;
+      this.on.busy(false);
+      if (this.wantPlay) v.play().catch(() => {});
+      return;
+    }
+    if (s.live && this.wantPlay && !this.done && a < 0.3 && v.readyState < 3) {
+      // Ran dry. Carrying on with the next sliver would only stop again, so build up a bigger cushion first.
+      this.cushion = Math.min(CUSHION.most, this.cushion + CUSHION.step);
+      this.holding = true;
+      v.pause();
+      this.on.busy(true);
+      return;
+    }
     if (!s.live && this.dropped != null && this.done && a < 2) { this.retry(this.dropped, 'The connection to the provider was lost.'); return; }
     if (this.target != null) return;
     const stalled = this.wantPlay && !v.ended && v.readyState < 3;

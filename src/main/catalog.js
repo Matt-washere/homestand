@@ -93,7 +93,7 @@ function refreshFacts() {
   return factsRunning;
 }
 async function doFacts() {
-  if (!store.load().fetchInfo) return;
+  if (!store.load().fetchInfo || store.load().vodMode === 'addons') return; // add-ons bring their own
   const ids = [...new Set(data.vod.map((x) => x.imdb).filter(Boolean))];
   if (!ids.length) return;
   const age = Date.now() - facts.at;
@@ -158,6 +158,36 @@ async function doRefresh(force) {
   rebuild();
   set({ loading: false, text: '' });
   refreshGuide(force || changed).then(refreshFacts);
+}
+// Providers add channels for single games shortly before they start, so Sports asks for a newer list than
+// the rest of the app needs. With a separate link for live channels only that one is fetched again.
+const LIVE_STALE = 15 * 60e3;
+let freshening = null;
+const liveAge = () => Math.max(0, ...store.load().sources.map((s) => { const c = bySource.get(s.id); return c ? Date.now() - Math.max(c.at, c.liveAt || 0) : Infinity; }));
+const liveAt = () => Date.now() - liveAge();
+function freshen() {
+  if (!freshening) freshening = doFreshen().finally(() => { freshening = null; });
+  return freshening;
+}
+async function doFreshen() {
+  if (running) await running;
+  let changed = false;
+  for (const src of store.load().sources) {
+    const c = bySource.get(src.id);
+    if (!c || Date.now() - Math.max(c.at, c.liveAt || 0, c.triedAt || 0) < LIVE_STALE) continue;
+    c.triedAt = Date.now(); // a provider that's down isn't asked again at once
+    const urls = (src.urls || []).filter((u) => u.kind === 'live');
+    try {
+      const got = await pl.loadSource(src.type === 'm3u' && urls.length ? { ...src, urls } : src, () => {});
+      if (!got.live.length || bySource.get(src.id) !== c) continue;
+      c.live = got.live;
+      c.liveAt = Date.now();
+      changed = true;
+      await writeGz(catFile(src.id), { ...c, live: strip(c.live), movie: strip(c.movie), series: strip(c.series) });
+    } catch { /* the list already here stays */ }
+  }
+  if (changed) { rebuild(); notify(); }
+  return changed;
 }
 const strip = (l) => l.map((x) => { const r = { ...x }; for (const k of DERIVED) delete r[k]; return r; });
 
@@ -296,7 +326,7 @@ async function resolve(ref) {
 }
 
 module.exports = {
-  applyArea, places: () => area.places(data.live), init, refresh, refreshGuide, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
+  applyArea, places: () => area.places(data.live), init, refresh, freshen, liveAge, liveAt, LIVE_STALE, refreshGuide, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
   status: () => ({ ...status, accounts: Object.fromEntries([...bySource].map(([k, v]) => [k, { at: v.at, account: v.account, live: v.live.length, movie: v.movie.length, series: v.series.length }])) }),
   get: (id) => index.get(id), sourceOf, live: () => data.live, card
 };

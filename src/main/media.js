@@ -66,9 +66,10 @@ function start() {
 }
 
 const isHttp = (u) => /^https?:/i.test(u);
+const extraHeaders = (s) => { const h = Object.entries(s.headers || {}); return h.length ? ['-headers', h.map(([k, v]) => `${k}: ${v}\r\n`).join('')] : []; };
 function inputArgs(s, live) {
   if (!isHttp(s.url)) return [];
-  const a = ['-user_agent', s.userAgent, '-rw_timeout', '15000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '4'];
+  const a = ['-user_agent', s.userAgent, ...extraHeaders(s), '-rw_timeout', '15000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '4'];
   // An HLS playlist is supposed to end; only a raw stream ending means the connection dropped.
   if (live && s.info && !s.info.hls) a.push('-reconnect_at_eof', '1');
   return a;
@@ -83,9 +84,13 @@ function kill(proc) {
 const LIMIT = new Set(['429', '449', '458']);
 const httpCode = (err) => { const m = [...String(err || '').matchAll(/(?:HTTP error|Server returned) (\d{3}|[45]XX)/gi)]; const exact = m.find((x) => /^\d+$/.test(x[1])); return (exact || m[0] || [])[1] || ''; };
 const overLimit = (err) => LIMIT.has(httpCode(err));
-function explain(err) {
+function explain(err, addon) {
   const t = redact(err || '');
   const code = httpCode(err);
+  if (addon) {
+    if (LIMIT.has(code)) return `This source's service says too many streams are open on your account (error ${code}). Wait a minute, then try again.`;
+    return code ? `This source failed with error ${code}. Its link may have expired. Try again, or choose another source.` : "This source couldn't be opened. Choose another one.";
+  }
   if (LIMIT.has(code)) return `Your provider says too many streams are open on your account (error ${code}). Stop any other devices, wait a minute, then try again.`;
   if (code === '401' || code === '403') return `Your provider refused this stream (error ${code}). Your subscription may have ended, or too many devices may be watching.`;
   if (code === '404') return "Your provider says this stream doesn't exist any more (error 404).";
@@ -109,7 +114,7 @@ function probe(s, live) {
       clearTimeout(t);
       let j = null;
       try { j = JSON.parse(out); } catch { /* handled below */ }
-      if (!j || !(j.streams || []).length) return bad(new Error(explain(err)));
+      if (!j || !(j.streams || []).length) return bad(new Error(explain(err, s.addon)));
       ok(j);
     });
   });
@@ -118,18 +123,18 @@ function probe(s, live) {
 const TEXT_SUBS = new Set(['subrip', 'ass', 'ssa', 'mov_text', 'webvtt', 'text']);
 const IMG_SUBS = new Set(['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle']);
 
-async function open(ref, { url, userAgent }) {
+async function open(ref, { url, userAgent, headers, addon }) {
   const mine = ++opening;
   const live = ref.kind === 'live';
   await close();
-  const s = { sid: crypto.randomBytes(6).toString('hex'), ref, url, userAgent, live, seq: 0 };
+  const s = { sid: crypto.randomBytes(6).toString('hex'), ref, url, userAgent, headers, addon, live, seq: 0 };
   cur = s;
   // Going back to a channel we've already examined skips straight to playing it.
   if (live && known.has(ref.id)) { s.info = known.get(ref.id); return reply(s); }
   if (!live && isHttp(url)) {
     let m = null;
-    try { m = await hls.openMaster(url, userAgent, store.load().surround); }
-    catch (e) { if (mine !== opening) throw new Error('superseded'); if (e.status) { cur = null; throw new Error(explain(e.message)); } }
+    try { m = await hls.openMaster(url, webHeaders(s), store.load().surround); }
+    catch (e) { if (mine !== opening) throw new Error('superseded'); if (e.status) { cur = null; throw new Error(explain(e.message, addon)); } }
     if (mine !== opening) throw new Error('superseded');
     if (m) {
       s.menu = m;
@@ -164,6 +169,7 @@ async function open(ref, { url, userAgent }) {
   if (live) known.set(ref.id, s.info);
   return reply(s);
 }
+const webHeaders = (s) => ({ 'User-Agent': s.userAgent, ...s.headers });
 const reply = (s) => ({ sid: s.sid, live: s.live, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
 
 function buildArgs(s, o) {
@@ -184,7 +190,7 @@ function buildArgs(s, o) {
     a.push('-copyts');
     for (const url of [pick.url, sound && sound.url].filter(Boolean)) {
       if (convert && url === pick.url) a.push('-hwaccel', 'd3d11va');
-      a.push('-user_agent', s.userAgent, '-rw_timeout', '15000000', '-seg_max_retry', '4', '-analyzeduration', '1000000', '-probesize', '2000000', ...from, '-i', url);
+      a.push('-user_agent', s.userAgent, ...extraHeaders(s), '-rw_timeout', '15000000', '-seg_max_retry', '4', '-analyzeduration', '1000000', '-probesize', '2000000', ...from, '-i', url);
     }
   } else {
     if (!live) a.push('-copyts', '-start_at_zero', ...from);
@@ -261,7 +267,7 @@ async function serve(req, res) {
   });
   p.on('close', (code) => {
     if (code && err && process.env.HOMESTAND_DEBUG) console.error(redact(err));
-    if (!sent && !res.headersSent) { known.delete(s.ref.id); res.writeHead(overLimit(err) ? 429 : 502, cors); res.end(explain(err)); }
+    if (!sent && !res.headersSent) { known.delete(s.ref.id); res.writeHead(overLimit(err) ? 429 : 502, cors); res.end(explain(err, s.addon)); }
     else res.end();
   });
   if (text) {
@@ -282,7 +288,7 @@ async function subtitle({ sid, index }) {
   const s = cur;
   const t = s && s.sid === sid && s.menu && s.menu.subs[index];
   if (!t) return [];
-  try { return await hls.loadSubtitles(t.url, s.userAgent); } catch { throw new Error("Those subtitles couldn't be loaded."); }
+  try { return await hls.loadSubtitles(t.url, webHeaders(s)); } catch { throw new Error("Those subtitles couldn't be loaded."); }
 }
 
 async function close() {

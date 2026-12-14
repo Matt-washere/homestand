@@ -1,5 +1,5 @@
 'use strict';
-// Settings + watch state. Playlist logins are encrypted with Windows DPAPI (safeStorage).
+// Settings + watch state. Playlist logins and add-on links are encrypted with Windows DPAPI (safeStorage).
 const { app, safeStorage } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -7,17 +7,29 @@ const crypto = require('crypto');
 
 const DEFAULTS = {
   sources: [],
+  addons: [],            // [{ id, url, manifest }]
+  vodMode: '',           // where movies and shows come from: 'playlist' or 'addons'; empty until chosen
   fetchInfo: true,       // look up descriptions/artwork when the playlist has none
   surround: false,       // keep 5.1 instead of mixing to stereo
   autoNext: true,
   hdr: false,            // send real HDR to a monitor that's in HDR mode
   subLang: '',
+  subLang2: '',          // used when the first language isn't available
+  subOnly: false,        // list only those two languages
+  subSize: 100, subLine: -3, subColor: '#ffffff', subBack: '#000000a6', subOutline: '', subBold: true,
+  zoom: 1,
+  blurNew: false,        // blur pictures of episodes not watched yet
+  pauseMin: false,       // pause when the window is minimized
+  homeRows: { sports: 'auto', live: 'auto', vod: 'auto' }, // auto, show or hide
   ffmpegDir: '',
+  backupDir: '',         // folder for automatic daily backups; empty is off
+  backupLinks: true,     // put playlist logins and add-on links in backups
   area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
   nav: ['home', 'sports', 'guide', 'vod', 'search'], // sidebar order
   navHidden: [],
   leagues: ['nfl', 'ncaaf', 'nba', 'ncaam', 'mlb', 'nhl', 'epl', 'mls', 'ucl', 'ufc', 'f1']
 };
+const SECRET = ['sources', 'addons']; // settings that can hold logins or account keys
 const file = (n) => path.join(app.getPath('userData'), n);
 let settings = null;
 let state = null;
@@ -38,9 +50,14 @@ function load() {
   if (settings) return settings;
   const raw = readJson(file('settings.json')) || {};
   settings = { ...DEFAULTS, ...raw };
-  if (typeof raw.sources === 'string') {
-    try { settings.sources = JSON.parse(safeStorage.decryptString(Buffer.from(raw.sources, 'base64'))); }
-    catch { settings.sources = []; }
+  for (const k of SECRET) if (typeof raw[k] === 'string') {
+    try { settings[k] = JSON.parse(safeStorage.decryptString(Buffer.from(raw[k], 'base64'))); }
+    catch { settings[k] = []; }
+  }
+  // Subtitles used to be large and bold on a shaded box. Anything the viewer changed stays as it was.
+  if (!settings.subLook && process.platform !== 'android') {
+    for (const [k, was, is] of [['subSize', 100, 75], ['subBack', '#000000a6', 'transparent'], ['subOutline', '', '#000000'], ['subBold', true, false]]) if (settings[k] === was) settings[k] = is;
+    settings.subLook = 2;
   }
   return settings;
 }
@@ -50,14 +67,14 @@ function save(patch) {
   for (const s of settings.sources) if (!s.id) s.id = crypto.randomBytes(4).toString('hex');
   const out = { ...settings };
   if (safeStorage.isEncryptionAvailable()) {
-    out.sources = safeStorage.encryptString(JSON.stringify(settings.sources)).toString('base64');
+    for (const k of SECRET) out[k] = safeStorage.encryptString(JSON.stringify(settings[k])).toString('base64');
   }
   writeJson(file('settings.json'), out);
   return settings;
 }
 
 function getState() {
-  if (!state) state = { fav: { live: [], movie: [], series: [] }, progress: {}, recent: [], hidden: {}, epCount: {}, ...(readJson(file('state.json')) || {}) };
+  if (!state) state = { fav: { live: [], movie: [], series: [] }, progress: {}, recent: [], hidden: {}, epCount: {}, titles: {}, picks: {}, use: {}, rate: {}, ...(readJson(file('state.json')) || {}) };
   return state;
 }
 function saveState(now) {
@@ -74,21 +91,75 @@ function toggleFav(kind, id) {
   return i < 0;
 }
 
+const MOST = 15000; // remembered titles and episodes; room for an imported history
 // entry: { key, ref, title, sub, logo, pos, dur }
 function setProgress(entry) {
   const p = getState().progress;
   lastTs = Math.max(Date.now(), lastTs + 1); // keeps a whole season marked at once in order
   p[entry.key] = { ...entry, ts: lastTs, done: entry.dur > 0 && entry.pos / entry.dur > 0.94 };
   const keys = Object.keys(p);
-  if (keys.length > 2000) {
-    keys.sort((a, b) => p[a].ts - p[b].ts).slice(0, keys.length - 2000).forEach((k) => delete p[k]);
+  if (keys.length > MOST) {
+    keys.sort((a, b) => p[a].ts - p[b].ts).slice(0, keys.length - MOST).forEach((k) => delete p[k]);
   }
   saveState();
+}
+// Adds imported titles. Anything watched here more recently is left as it is.
+function merge(entries, { library, likes }) {
+  const st = getState();
+  const n = { saved: 0, watched: 0, liked: 0 };
+  for (const e of entries) {
+    const kind = e.card.kind;
+    let used = false;
+    if (library) {
+      if (e.saved && !st.fav[kind].includes(e.id)) { st.fav[kind].unshift(e.id); n.saved++; }
+      used = e.saved;
+      for (const p of e.progress) {
+        const old = st.progress[p.ref.id];
+        if (old && old.ts >= p.ts) continue;
+        st.progress[p.ref.id] = { key: p.ref.id, ...p };
+        n.watched++;
+        used = true;
+      }
+      if (e.hide && e.progress.length) st.hidden[e.id] = Math.max(st.hidden[e.id] || 0, e.at);
+      if (e.eps) st.epCount[e.id] = e.eps;
+    }
+    if (likes && e.rate && !st.rate[e.id]) { st.rate[e.id] = { v: e.rate, ts: e.at }; n.liked++; used = true; }
+    if (used) { const { fav, ...card } = e.card; st.titles[e.id] = card; }
+  }
+  saveState(true);
+  return n;
 }
 function removeProgress(key) { delete getState().progress[key]; saveState(); }
 // Take a title off "Continue watching" without forgetting what was watched. It returns once played again.
 function hide(id) { getState().hidden[id] = Date.now(); saveState(); }
 function setEpCount(id, n) { if (getState().epCount[id] !== n) { getState().epCount[id] = n; saveState(); } }
+
+// What the viewer spends time on, so Home can lead with it. Each use counts for half as much two weeks later.
+const KINDS_USED = ['vod', 'live', 'sports'];
+const HALF_LIFE = 14 * 86400e3;
+function level(k) { const u = getState().use[k]; return u ? u.n * Math.pow(0.5, (Date.now() - u.ts) / HALF_LIFE) : 0; }
+function used(k) {
+  if (!KINDS_USED.includes(k)) return;
+  const u = getState().use;
+  u[k] = { n: level(k) + 1, ts: Date.now() };
+  u.count = (u.count || 0) + 1;
+  saveState();
+}
+// Sections for Home, favourites first. Until there's enough to go on everything shows; after that,
+// sections that never get used drop out. The viewer's own choice in Settings always wins.
+function homeOrder() {
+  const { use } = getState();
+  const learning = (use.count || 0) < 10;
+  const want = load().homeRows || {};
+  return KINDS_USED.map((k) => ({ k, n: level(k) })).sort((a, b) => b.n - a.n)
+    .filter(({ k, n }) => want[k] === 'show' || (want[k] !== 'hide' && (learning || n > 0.3))).map(({ k }) => k);
+}
+// v: 'like', 'love' or '' to clear
+function rate(id, v) {
+  const r = getState().rate;
+  if (v === 'like' || v === 'love') r[id] = { v, ts: Date.now() }; else delete r[id];
+  saveState();
+}
 
 function addRecent(id) {
   const s = getState();
@@ -96,4 +167,4 @@ function addRecent(id) {
   saveState();
 }
 
-module.exports = { load, save, getState, saveState, toggleFav, setProgress, removeProgress, hide, setEpCount, addRecent, file };
+module.exports = { DEFAULTS, load, save, getState, saveState, toggleFav, setProgress, removeProgress, hide, setEpCount, addRecent, used, homeOrder, rate, merge, file };

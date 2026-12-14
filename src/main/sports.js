@@ -28,7 +28,12 @@ const NETS = {
   'espn': ['espn'], 'espn2': ['espn2', 'espn 2'], 'espnu': ['espnu', 'espn u'], 'espnews': ['espnews', 'espn news'], 'abc': ['abc'],
   'cbs': ['cbs'], 'fox': ['fox'], 'nbc': ['nbc'], 'tnt': ['tnt'], 'tbs': ['tbs'], 'trutv': ['trutv', 'tru tv'], 'usa net': ['usa network'], 'usa network': ['usa network'],
   'acc network': ['acc network'], 'accn': ['acc network'], 'sec network': ['sec network'], 'secn': ['sec network'], 'btn': ['big ten network', 'btn'],
-  'big ten network': ['big ten network', 'btn'], 'cbssn': ['cbs sports network', 'cbssn'], 'cbs sports network': ['cbs sports network', 'cbssn'], 'golf chnl': ['golf channel']
+  'big ten network': ['big ten network', 'btn'], 'cbssn': ['cbs sports network', 'cbssn'], 'cbs sports network': ['cbs sports network', 'cbssn'], 'golf chnl': ['golf channel'],
+  // regional stations
+  'msg': ['msg'], 'msg2': ['msg 2'], 'msgsn': ['msg sportsnet', 'msgsn', 'msg plus'], 'nesn': ['nesn'], 'sny': ['sny'], 'yes': ['yes network'], 'dazn (yes)': ['yes network'],
+  'chsn': ['chsn', 'chicago sports network'], 'mnmt': ['monumental sports network', 'mnmt', 'nbc sports washington'], 'altitude sports': ['altitude sports', 'altitude'],
+  'nbc sports ba': ['nbc sports bay area'], 'nbc sports ca': ['nbc sports california'], 'nbc sports phil': ['nbc sports philadelphia'], 'nbc sports bos': ['nbc sports boston'],
+  'nbcsn': ['nbcsn', 'nbc sports network'], 'spectrum sports net': ['spectrum sportsnet'], 'masn': ['masn'], 'space city home network': ['space city home network']
 };
 const BROADCAST = new Set(['abc', 'cbs', 'fox', 'nbc']);
 const cache = new Map();
@@ -99,6 +104,11 @@ function teamIn(hay, t, league) {
   return 0;
 }
 
+// "Anaheim @ Toronto" or "ANA vs. TOR": pro teams by city alone. Only trusted when both sides are there.
+const PRO = ['nfl', 'nba', 'wnba', 'mlb', 'nhl', 'mls'];
+const cityIn = (hay, t) => !!t.loc && (has(hay, norm(t.loc)) || (t.abbr.length > 1 && has(hay, norm(t.abbr))));
+const VERSUS = /\b(vs?|at)\b|@/i;
+
 const otherLeague = (hay, id) => Object.entries(LEAGUES).some(([k, l]) => k !== id && l.words.some((w) => has(hay, norm(w)))) &&
   !LEAGUES[id].words.some((w) => has(hay, norm(w)));
 
@@ -107,6 +117,7 @@ function channelsFor(g) {
   const out = [];
   const nets = g.nets.map((n) => n.toLowerCase()).filter((n) => NETS[n]);
   const at = g.state === 'in' ? Date.now() : g.start + 60000;
+  const calls = g.nets.flatMap((n) => n.match(/\b[KW][A-Z]{2,3}\b/g) || []).map((w) => [w, new RegExp(`\\b${w}\\b`)]); // local stations, such as KCOP
   const eventWords = norm(g.name).split(' ').filter((w) => w.length > 3 || /^\d{3}$/.test(w));
   const numbered = g.league === 'ufc' && (g.name.match(/ufc (\d+)/i) || [])[1];
   for (const c of catalog.live()) {
@@ -121,12 +132,17 @@ function channelsFor(g) {
       const na = teamIn(nm, a, g.league); const nb = teamIn(nm, b, g.league);
       if (na && nb && !otherLeague(ctx, g.league)) { score = 100 + na + nb; why = 'This game'; }
       else if (prog && teamIn(prog, a, g.league) && teamIn(prog, b, g.league) && !otherLeague(prog, g.league)) { score = 90; why = 'In the guide'; }
-      else if ((na || nb) && LEAGUES[g.league].words.some((w) => has(ctx, norm(w)))) { score = 60; why = `${na ? a.name : b.name} channel`; }
+      else if (PRO.includes(g.league) && VERSUS.test(c.name) && (na || cityIn(nm, a)) && (nb || cityIn(nm, b)) && !otherLeague(ctx, g.league)) {
+        const sure = na || nb || LEAGUES[g.league].words.some((w) => has(ctx, norm(w)));
+        score = sure ? 95 : 72; why = sure ? 'This game' : 'Same cities';
+      } else if ((na || nb) && LEAGUES[g.league].words.some((w) => has(ctx, norm(w)))) { score = 60; why = `${na ? a.name : b.name} channel`; }
     } else if (numbered && has(nm, ' ufc ') && has(nm, ` ${numbered} `)) { score = 100; why = 'This event'; }
     else if (LEAGUES[g.league].words.some((w) => has(nm, norm(w)))) {
       score = 55 + eventWords.filter((w) => has(nm, ` ${w} `)).length * 5; why = LEAGUES[g.league].name;
     } else if (prog && LEAGUES[g.league].words.some((w) => has(prog, norm(w)))) { score = 50; why = 'In the guide'; }
     if (score < 80) {
+      const call = calls.find(([, re]) => re.test(c.name));
+      if (call && score < 74) { score = 74; why = call[0]; }
       for (const n of nets) {
         const hit = NETS[n].find((w) => has(nm, norm(w)));
         if (!hit) continue;
@@ -141,6 +157,7 @@ function channelsFor(g) {
         } else {
           const rest = nm.replace(norm(hit), ' ').replace(/ (us|usa|uhd|fhd|hd|sd|4k|hevc|east|60fps|raw) /g, ' ').trim();
           if (/\b(deportes|uk|ca|au|latin|brasil|plus)\b/.test(rest)) continue;
+          if (hit === 'msg' && / msg (2|plus|sn|sportsnet|western) /.test(nm)) continue;
           if (hit === 'espn' && / espn (2|3|u|news) /.test(nm)) continue;
           s = 70 - Math.min(rest.length, 15);
           if (s > score) { score = s; why = hit.toUpperCase(); }

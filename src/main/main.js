@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker, screen, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
 if (process.env.HOMESTAND_DATA) app.setPath('userData', process.env.HOMESTAND_DATA); // isolated profile for tests
@@ -22,6 +22,10 @@ const catalog = require('./catalog');
 const info = require('./info');
 const sports = require('./sports');
 const media = require('./media');
+const addons = require('./addons');
+const vod = require('./vod');
+const importer = require('./importer');
+const backup = require('./backup');
 
 let win = null;
 let blocker = null;
@@ -29,16 +33,24 @@ const send = (ch, d) => { if (win && !win.isDestroyed()) win.webContents.send(ch
 
 function publicSettings() {
   const s = store.load();
-  // Passwords stay in this process; the window only learns whether one is set.
-  return { ...s, sources: s.sources.map(({ password, ...r }) => ({ ...r, hasPassword: !!password })) };
+  // Passwords and add-on links stay in this process; the window only learns whether one is set.
+  return { ...s, addons: addons.publicList(), sources: s.sources.map(({ password, ...r }) => ({ ...r, hasPassword: !!password })) };
 }
 const boot = () => ({
   settings: publicSettings(), status: catalog.status(), counts: catalog.counts(),
-  leagues: Object.entries(sports.LEAGUES).map(([id, l]) => ({ id, name: l.name })), ffmpeg: media.check()
+  leagues: Object.entries(sports.LEAGUES).map(([id, l]) => ({ id, name: l.name })), ffmpeg: media.check(), version: app.getVersion()
 });
 
 // Episodes of a show, or null when the provider can't list them right now.
-const epsOf = (id) => catalog.episodes(id).catch(() => null);
+const epsOf = (id) => (vod.mine(id) ? vod : catalog).episodes(id).catch(() => null);
+// A movie or show as a card, wherever it came from. Starred and watched titles can be from either side.
+function title(id) {
+  if (vod.mine(id)) return vod.byIds([id])[0] || null;
+  const it = catalog.get(id);
+  return it ? { ...catalog.card(it), kind: it.k } : null;
+}
+const titles = (ids) => ids.map(title).filter(Boolean);
+const viaAddons = () => store.load().vodMode === 'addons';
 const epLabel = (e) => `S${e.s} E${e.e}${e.title ? ' · ' + e.title : ''}`;
 
 // What to watch next, newest first: half-watched titles, and the next episode of shows you follow along with.
@@ -50,11 +62,14 @@ async function upNext(limit) {
     if (!newest.has(id) || newest.get(id).ts < p.ts) newest.set(id, p);
   }
   const out = [];
-  for (const [id, p] of [...newest].sort((a, b) => b[1].ts - a[1].ts)) {
+  const order = [...newest].sort((a, b) => b[1].ts - a[1].ts);
+  // Finished episodes need the show's list to find the next one; ask for those together, not one by one.
+  for (const [id, p] of order.slice(0, limit)) if (vod.mine(id) && p.done && p.ref.show) epsOf(id);
+  for (const [id, p] of order) {
     if (out.length >= limit) break;
-    const it = catalog.get(id);
+    const it = title(id);
     if (!it || (st.hidden[id] || 0) >= p.ts) continue;
-    const base = { id, kind: it.k, title: it.name, logo: catalog.card(it).logo, year: it.year };
+    const base = { id, kind: it.kind, title: it.name, logo: it.logo, year: it.year };
     if (!p.ref.show) { if (!p.done && p.pos > 20) out.push({ ...base, ref: p.ref, sub: it.year || '', pos: p.pos, dur: p.dur }); continue; }
     if (!p.done) { out.push({ ...base, ref: p.ref, sub: p.sub, pos: p.pos > 20 ? p.pos : 0, dur: p.dur }); continue; }
     const eps = await epsOf(id);
@@ -68,22 +83,27 @@ async function library() {
   const st = store.getState();
   const next = await upNext(40);
   const label = new Map(next.map((n) => [n.id, n.sub]));
-  const fav = [...catalog.byIds('series', st.fav.series), ...catalog.byIds('movie', st.fav.movie)];
+  const fav = titles([...st.fav.series, ...st.fav.movie]);
+  vod.countEpisodes(st.fav.series);
   for (const c of fav) {
     if (c.kind === 'series') {
       c.next = label.get(c.id) || '';
-      const own = catalog.get(c.id).eps; // only playlists that list episodes up front can be checked without a request
-      if (own && st.epCount[c.id]) c.fresh = Math.max(0, own.length - st.epCount[c.id]);
+      // Only what's already loaded can be checked without waiting on a request.
+      const own = vod.mine(c.id) ? vod.counts.get(c.id) : (catalog.get(c.id).eps || []).length;
+      if (own && st.epCount[c.id]) c.fresh = Math.max(0, own - st.epCount[c.id]);
     } else c.watched = !!(st.progress[c.id] && st.progress[c.id].done);
   }
-  return { next, fav };
+  const liked = titles(Object.entries(st.rate).sort((a, b) => b[1].ts - a[1].ts).map(([id]) => id));
+  return { next, fav, liked };
 }
 
 async function home() {
   const st = store.getState();
-  const votes = catalog.facets('vod').votes;
-  const pick = (kind) => catalog.list({ kind, sort: votes ? 'hot' : 'new', limit: 24 }).items;
+  const votes = viaAddons() || catalog.facets('vod').votes;
+  // With add-ons, these rows are the first movie and show catalogs; the page asks for them itself.
+  const pick = (kind) => (viaAddons() ? [] : catalog.list({ kind, sort: votes ? 'hot' : 'new', limit: 24 }).items);
   return {
+    addons: viaAddons(), order: store.homeOrder(),
     cont: await upNext(20), favLive: catalog.byIds('live', st.fav.live.slice(0, 30)), recent: catalog.byIds('live', st.recent.slice(0, 20)),
     favs: (await library()).fav.slice(0, 30), movies: pick('movie'), series: pick('series'), votes
   };
@@ -110,6 +130,28 @@ function validateSource(inp) {
   return s;
 }
 
+let chosen = null; // the backup being looked at before restoring
+const BACKUPS = [{ name: 'Homestand backup', extensions: ['json'] }];
+function restoreBackup(data, what) {
+  const done = backup.restore(data, what);
+  if (done.playlists) catalog.refresh(false).then(() => catalog.refresh(true));
+  catalog.applyArea();
+  applyZoom();
+  return done;
+}
+
+let openCount = 0;
+let playing = null; // what subtitles should be looked up for
+// A title the way subtitle add-ons name it. Playlist titles qualify when the provider gives an IMDb number.
+function subtitleId(ref) {
+  if (ref.kind === 'live') return null;
+  if (vod.mine(ref.id)) return vod.split(ref.id);
+  const it = catalog.get(ref.show || ref.id);
+  if (!it || !it.imdb) return null;
+  if (ref.kind === 'movie') return { type: 'movie', id: it.imdb };
+  return ref.s > 0 && ref.e > 0 ? { type: 'series', id: `${it.imdb}:${ref.s}:${ref.e}` } : null;
+}
+
 const handlers = {
   boot,
   list: (q) => catalog.list(q),
@@ -118,15 +160,16 @@ const handlers = {
   byIds: ({ kind, ids }) => catalog.byIds(kind, ids),
   guide: (q) => catalog.guide(q),
   details: async ({ kind, id }) => {
-    const d = await info.details(kind, id);
+    const d = await (vod.mine(id) ? vod.details(id) : info.details(kind, id));
     const pr = store.getState().progress;
-    if (d.eps) store.setEpCount(id, d.eps.length); // opening a show clears its "new episodes" badge
+    if (d.eps) store.setEpCount(id, d.eps.filter((e) => !e.soon).length); // opening a show clears its "new episodes" badge
+    d.rate = (store.getState().rate[id] || {}).v || '';
     d.progress = Object.fromEntries([id, ...(d.eps || []).map((e) => e.id)].filter((k) => pr[k]).map((k) => [k, pr[k]]));
     return d;
   },
   home,
   // Artwork and blurb for the banner. Unlike opening a title, this doesn't count as having seen it.
-  peek: async ({ kind, id }) => { const { eps, ...d } = await info.details(kind, id); return d; },
+  peek: async ({ kind, id }) => { const { eps, ...d } = await (vod.mine(id) ? vod.details(id) : info.details(kind, id)); return d; },
   places: () => catalog.places(),
   area: (a) => {
     store.save({ area: { show: ['all', 'us', 'cable'].includes(a.show) ? a.show : 'all', place: String(a.place || '') } });
@@ -136,36 +179,59 @@ const handlers = {
   restart: () => { store.saveState(true); app.relaunch(); app.quit(); },
   fav: async ({ kind, id }) => {
     const on = store.toggleFav(kind, id);
+    if (on && vod.mine(id)) { vod.remember(id); vod.episodes(id).then((e) => store.setEpCount(id, e.length)).catch(() => {}); return on; }
     const it = catalog.get(id);
     if (on && it && it.eps) store.setEpCount(id, it.eps.length);
     return on;
   },
   library,
+  used: (kind) => store.used(kind),
+  rate: ({ id, v }) => { if (vod.mine(id)) vod.remember(id); store.rate(id, v); },
   facets: (kind) => catalog.facets(kind),
   // items: [{ ref, title, sub, logo }] in viewing order
   watched: ({ items, on }) => {
+    if (on && items[0]) vod.remember(items[0].ref.show || items[0].ref.id);
     for (const x of items) if (on) store.setProgress({ key: x.ref.id, ...x, pos: 1, dur: 1 }); else store.removeProgress(x.ref.id);
   },
-  progress: (e) => store.setProgress(e),
+  progress: (e) => {
+    delete e.ref.pick; // a number that only means something until the app closes
+    vod.remember(e.ref.show || e.ref.id);
+    store.setProgress(e);
+  },
   hide: (id) => store.hide(id),
   open: async (ref) => {
-    const target = await catalog.resolve(ref);
+    const my = ++openCount;
+    const target = vod.mine(ref.id) ? await vod.resolve(ref) : await catalog.resolve(ref);
+    if (my !== openCount) throw new Error('superseded'); // looking up a source can take a while; something else was started
     const r = await media.open(ref, target);
+    playing = { sid: r.sid, what: subtitleId(ref), target };
+    if (target.addon) {
+      // Add-ons answer with a short clip ("downloading", "limit reached") when the real video isn't available.
+      r.notice = r.duration > 0 && r.duration < 150 && !(ref.runtime > 0 && ref.runtime < 5);
+      if (!r.notice) { vod.remember(ref.show || ref.id); vod.setPick(ref, target.pick); }
+    }
     if (ref.kind === 'live') store.addRecent(ref.id);
     if (blocker === null) blocker = powerSaveBlocker.start('prevent-display-sleep');
     return r;
   },
   subtitle: (q) => media.subtitle(q),
+  'subs:find': async (sid) => (playing && playing.sid === sid ? vod.findSubs(playing.what, playing.target) : { list: [] }),
+  'subs:load': (n) => vod.loadSubs(n),
   close: async () => {
+    openCount++;
+    playing = null;
     if (blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
     await media.close();
   },
   sports: async (ymd) => sports.day(ymd, store.load().leagues),
+  // Looks for game channels added since the list was last loaded. Says whether there's anything new.
+  'sports:fresh': async () => { const changed = catalog.liveAge() > catalog.LIVE_STALE && await catalog.freshen(); return { changed, at: catalog.liveAt() }; },
   'sports:networks': () => sports.networks(),
   'sports:channels': (g) => sports.channelsFor(g),
   'settings:save': (p) => {
-    const { sources, ...rest } = p; // playlists only change through source:save
+    const { sources, addons: _a, vodMode, ...rest } = p; // these have their own calls below
     store.save(rest);
+    if (rest.zoom) applyZoom();
     if (rest.fetchInfo) catalog.refreshFacts();
     return boot();
   },
@@ -184,6 +250,56 @@ const handlers = {
     catalog.refresh(false).then(() => catalog.refresh(false));
     return boot();
   },
+  'vod:mode': async (mode) => {
+    if (!['playlist', 'addons'].includes(mode)) throw new Error('Unknown choice.');
+    let note = '';
+    if (mode === 'addons') await addons.installStarters().catch((e) => { note = e.message; });
+    store.save({ vodMode: mode });
+    if (mode === 'playlist') catalog.refreshFacts();
+    return { ...boot(), note };
+  },
+  'vod:catalogs': () => vod.catalogs(),
+  'vod:browse': (q) => vod.browse(q),
+  'vod:search': (q) => vod.search(String(q)),
+  'vod:streamers': (ref) => vod.streamers(ref),
+  'vod:streams': (q) => vod.streams(q),
+  'vod:because': () => (viaAddons() ? vod.because() : null),
+  'vod:trailer': (id) => { const u = vod.trailerLink(id); if (u) shell.openExternal(u); },
+  'vod:web': (n) => { const u = vod.webLink(n); if (u) shell.openExternal(u); },
+  'addon:add': async (link) => { const name = await addons.install(link); return { ...boot(), name }; },
+  'addon:remove': (id) => { addons.remove(id); return boot(); },
+  'addon:move': ({ id, by }) => { addons.move(id, by); return boot(); },
+  'addon:configure': (id) => { const u = addons.configureUrl(id); if (u) shell.openExternal(u); },
+  'import:start': () => importer.start(),
+  'import:open': () => { if (importer.signInLink()) shell.openExternal(importer.signInLink()); },
+  'import:wait': (code) => importer.wait(code),
+  'import:run': async (what) => { const r = await importer.run(what, (p) => send('import', p)); return { ...boot(), done: r }; },
+  'import:cancel': () => importer.cancel(),
+  'backup:info': () => backup.info(),
+  'backup:save': async () => {
+    const r = await dialog.showSaveDialog(win, { title: 'Save a backup', defaultPath: path.join(app.getPath('documents'), backup.fileName()), filters: BACKUPS });
+    if (r.canceled) return false;
+    try { backup.save(r.filePath); } catch { throw new Error("The backup couldn't be saved there. Try another folder."); }
+    return true;
+  },
+  'backup:folder': async (on) => {
+    if (!on) { backup.setFolder(''); return boot(); }
+    const r = await dialog.showOpenDialog(win, { title: 'Folder for automatic backups', properties: ['openDirectory', 'createDirectory'] });
+    if (!r.canceled) backup.setFolder(r.filePaths[0]);
+    return boot();
+  },
+  'backup:open': async () => {
+    const r = await dialog.showOpenDialog(win, { title: 'Choose a backup', filters: BACKUPS, properties: ['openFile'] });
+    if (r.canceled) return null;
+    chosen = backup.parse(await fs.promises.readFile(r.filePaths[0], 'utf8'));
+    return backup.about(chosen);
+  },
+  'backup:restore': (what) => {
+    if (!chosen) throw new Error('Choose the backup again.');
+    const d = chosen;
+    chosen = null;
+    return restoreBackup(d, what);
+  },
   refresh: () => { catalog.refresh(true); },
   fullscreen: (on) => { win.setFullScreen(on === undefined ? !win.isFullScreen() : !!on); },
   pickFfmpeg: async () => {
@@ -192,6 +308,8 @@ const handlers = {
     return boot();
   }
 };
+
+const applyZoom = () => { if (win && !win.isDestroyed()) win.webContents.setZoomFactor(Math.min(2, Math.max(0.5, +store.load().zoom || 1))); };
 
 function createWindow() {
   win = new BrowserWindow({
@@ -205,7 +323,9 @@ function createWindow() {
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) e.preventDefault(); }); // reloading itself is fine
+  win.webContents.on('did-finish-load', applyZoom);
+  win.on('minimize', () => send('minimized', true));
   win.on('enter-full-screen', () => send('fullscreen', true));
   win.on('leave-full-screen', () => send('fullscreen', false));
   win.on('closed', () => { win = null; media.stopNow(); });
@@ -250,11 +370,14 @@ else {
         try { return await fn(arg); } catch (e) { return { __error: e.message || String(e) }; }
       });
     }
+    vod.tidy();
     createWindow();
     watchCursor();
     catalog.init(() => send('status', { status: catalog.status(), counts: catalog.counts() }));
-    setInterval(() => { if (store.load().sources.length) catalog.refresh(false); }, 30 * 60e3);
+    setInterval(() => { if (store.load().sources.length) catalog.refresh(false); backup.autoSave(); }, 30 * 60e3);
+    setTimeout(backup.autoSave, 20e3);
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { media.stopNow(); store.saveState(true); });
+  app.on('before-quit', () => { media.stopNow(); store.saveState(true); backup.autoSave(); });
 }
+module.exports = { restoreBackup }; // the TV build brings its own way of choosing a file

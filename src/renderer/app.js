@@ -3,10 +3,10 @@ const App = (() => {
   const $ = (id) => document.getElementById(id);
   const view = $('view');
   const sheet = $('sheet');
-  const LABEL = { home: 'Home', sports: 'Sports', guide: 'TV Guide', live: 'Channels', vod: 'Movies & TV', mylist: 'My List', search: 'Search', settings: 'Settings' };
+  const LABEL = { home: 'Home', sports: 'Sports', guide: 'TV Guide', live: 'Channels', vod: 'Movies & TV', mylist: 'Library', search: 'Search', settings: 'Settings' };
   const CHILD = { guide: 'live', vod: 'mylist' }; // shown indented under their parent, and move with it
   const MOVABLE = ['home', 'sports', 'guide', 'vod', 'search'];
-  const NAV_ICON = { settings: 'cog', vod: 'movies', mylist: 'star' };
+  const NAV_ICON = { settings: 'cog', vod: 'movies', mylist: 'lib' };
   let S = { settings: { sources: [], leagues: [], nav: MOVABLE, navHidden: [] }, status: {}, counts: {}, leagues: [], ffmpeg: true };
   let page = 'home';
   let cleanup = []; // run when leaving a page
@@ -48,11 +48,13 @@ const App = (() => {
     for (const f of cleanup) f();
     cleanup = [];
     refreshPage = null;
+    document.querySelector('.details')?.remove();
     page = id;
     if (id !== 'search') searchBox.value = lastSearch = '';
     if (sheet.open) sheet.close();
     drawNav();
-    const needsList = !S.counts.live && !S.counts.movie && !S.counts.series && ['home', 'live', 'guide', 'vod', 'mylist', 'search'].includes(id);
+    if (id === 'vod' && !S.settings.vodMode) { Addons.choice(); return; }
+    const needsList = !S.counts.live && !S.counts.movie && !S.counts.series && (Addons.on() ? ['live', 'guide'] : ['home', 'live', 'guide', 'vod', 'mylist', 'search']).includes(id);
     if (needsList) welcome(); else PAGES[id](arg);
   }
   const every = (ms, fn) => { const t = setInterval(fn, ms); cleanup.push(() => clearInterval(t)); };
@@ -66,8 +68,10 @@ const App = (() => {
       h('h1', null, loading ? 'Loading your playlist' : has ? "Your playlist didn't load" : 'Add your playlist'),
       h('p', null, loading ? S.status.text || 'This can take a minute the first time.' : has ? err || 'Nothing has loaded yet.' : 'Homestand comes with no channels, movies or shows. Add the M3U link or server login from your own TV provider, and everything sorts itself into sections.'),
       loading ? h('div.spin.inline') : h('div.row', null,
-        h('button.btn.primary', { onclick: () => { go('settings'); if (!has) editSource(); } }, has ? 'Check playlist settings' : 'Add playlist'),
-        has && h('button.btn', { onclick: () => call('refresh') }, 'Try again'))));
+        h('button.btn.primary', { onclick: () => { go('settings', 'lists'); if (!has) editSource(); } }, has ? 'Check playlist settings' : 'Add playlist'),
+        has && h('button.btn', { onclick: () => call('refresh') }, 'Try again'),
+        !has && !S.settings.vodMode && h('button.btn', { onclick: () => go('vod') }, 'Set up movies and shows'),
+        !has && h('button.btn', { onclick: () => go('settings', 'backup') }, 'Restore a backup'))));
     refreshPage = () => go(page);
   }
 
@@ -87,44 +91,49 @@ const App = (() => {
     }, icon('star', 18));
     return b;
   }
+  const TV = !!window.HomestandTV;
+  // The TV shows whatever is highlighted in large at the top, so each card says what it is.
+  const about = (el, what) => { el.about = what; return el; };
   function channelCard(c, cat) {
     const p = prog(c);
-    return h('div.chan', null,
+    return about(h('div.chan', null,
       h('button.hit', { 'aria-label': `Watch ${c.name}`, title: c.name, onclick: () => playLive(c, cat) },
         art(c.logo, c.name, 'clogo'),
         h('div.cname', null, c.name),
         h('div.cprog', null, p ? p.t : c.why || 'No guide info'),
         h('div.ctime', null, p ? `${clock(p.s)} – ${clock(p.e)}` : ''),
         p && h('div.pbar', null, h('i', { style: `width:${pct(p)}` }))),
-      star(c));
+      star(c)), { chan: c, prog: p });
   }
   // opts.tag: say whether it's a movie or a show, for mixed lists
-  const posterCard = (it, opts = {}) => h('div.poster', null,
+  const posterCard = (it, opts = {}) => about(h('div.poster', null,
     h('button.hit', { title: it.name, onclick: () => details(it.kind, it.id) },
       h('div.pwrap', null, art(it.logo, it.name, 'pimg'), h('span.pplay', null, icon('play', 22))), it.fresh > 0 && h('span.badge', null, `${it.fresh} new`), h('div.pname', null, it.name),
       h('div.pyear', null, it.next ? `Next: ${it.next}` : [it.year, opts.tag && it.kind === 'series' ? 'TV show' : '', it.rating ? `★ ${it.rating.toFixed(1)}` : '', it.watched ? 'Watched' : ''].filter(Boolean).join(' · '))),
-    star(it));
+    star(it)), { kind: it.kind, id: it.id, it });
   const posterCard1 = (it) => posterCard(it);
   const tagged = (it) => posterCard(it, { tag: true });
-  const contCard = (p, redraw) => h('div.cont', null,
+  const contCard = (p, redraw) => about(h('div.cont', null,
     h('button.hit', { title: p.title, onclick: () => resume(p) }, art(p.logo, p.title, 'cimg'),
       h('span.cplay', null, icon('play', 24)), h('div.pbar', null, h('i', { style: `width:${p.dur ? p.pos / p.dur * 100 : 0}%` })), h('div.pname', null, p.title),
       h('div.pyear', null, p.ref.show ? (p.pos ? p.sub : `Next: ${p.sub}`) : `${hms(p.dur - p.pos)} left`)),
-    h('button.star.x', { title: 'Remove from this row. Your place is kept.', 'aria-label': `Remove ${p.title} from this row`, onclick: async () => { await call('hide', p.id); redraw(); } }, icon('close', 14)));
+    h('button.star.x', { title: 'Remove from this row. Your place is kept.', 'aria-label': `Remove ${p.title} from this row`, onclick: async () => { await call('hide', p.id); redraw(); } }, icon('close', 14))), { kind: p.kind, id: p.id, it: { name: p.title, logo: p.logo }, note: p.ref.show ? (p.pos ? p.sub : `Next: ${p.sub}`) : `${hms(p.dur - p.pos)} left` });
 
+  // Channels opened from a game or the Sports page count as watching sports, for Home's benefit.
   function playLive(c, cat, docked) {
-    Player.play({ kind: 'live', id: c.id }, { docked, title: c.name, sub: prog(c)?.t || '', logo: c.logo, cat, fav: c.fav, prog: () => prog(c) });
+    Player.play({ kind: 'live', id: c.id }, { use: page === 'sports' || gameOpen ? 'sports' : 'live', docked, title: c.name, sub: prog(c)?.t || '', logo: c.logo, cat, fav: c.fav, prog: () => prog(c) });
   }
-  const playMovie = (m, at) => Player.play({ kind: 'movie', id: m.id }, { title: m.name, sub: m.year || '', logo: m.logo }, at);
+  // pick: the source chosen from an add-on. Left out, the last choice for that title is matched again.
+  const playMovie = (m, at, pick) => Player.play({ kind: 'movie', id: m.id, pick, runtime: m.runtime }, { title: m.name, sub: m.year || '', logo: m.logo }, at);
   const epLabel = (e) => `S${e.s} E${e.e}${e.title ? ' · ' + e.title : ''}`;
-  function episode(show, i) {
+  function episode(show, i, pick) {
     const e = show.eps[i];
-    return e && {
-      ref: { kind: 'episode', id: e.id, show: show.id },
-      meta: { title: show.name, sub: epLabel(e), logo: show.logo, next: () => episode(show, i + 1) }
+    return e && !e.soon && {
+      ref: { kind: 'episode', id: e.id, show: show.id, s: e.s, e: e.e, pick, runtime: show.runtime },
+      meta: { title: show.name, sub: epLabel(e), logo: show.logo, still: e.logo, next: () => episode(show, i + 1) }
     };
   }
-  const playEpisode = (show, i, at) => { const x = episode(show, i); Player.play(x.ref, x.meta, at); };
+  const playEpisode = (show, i, at, pick) => { const x = episode(show, i, pick); if (x) Player.play(x.ref, x.meta, at); else toast(`This episode comes out ${new Date(show.eps[i].soon).toLocaleDateString([], { dateStyle: 'medium' })}.`); };
   async function resume(p) {
     if (!p.ref.show) { Player.play(p.ref, { title: p.title, sub: p.sub, logo: p.logo }, p.pos); return; }
     const d = await call('details', { kind: 'series', id: p.ref.show });
@@ -144,6 +153,7 @@ const App = (() => {
   // ---- banner ----
   async function watch(kind, id) {
     const d = await call('details', { kind, id });
+    if (d.addon && !d.picked) { details(kind, id); return; } // nothing chosen before, so choose now
     if (kind === 'movie') { const p = d.progress[id]; playMovie(d, p && !p.done && p.pos > 20 ? p.pos : 0); return; }
     if (!d.eps.length) { toast('Your provider lists no episodes for this show.'); return; }
     const i = upTo(d);
@@ -154,12 +164,13 @@ const App = (() => {
   function upTo(d) {
     const seen = d.eps.map((e, i) => [d.progress[e.id]?.ts || 0, i]).filter((x) => x[0]).sort((a, b) => b[0] - a[0])[0];
     if (!seen) return 0;
-    return d.progress[d.eps[seen[1]].id].done && d.eps[seen[1] + 1] ? seen[1] + 1 : seen[1];
+    const next = d.eps[seen[1] + 1];
+    return d.progress[d.eps[seen[1]].id].done && next && !next.soon ? seen[1] + 1 : seen[1];
   }
   const peeked = new Map();
   const peek = (it) => { if (!peeked.has(it.id)) peeked.set(it.id, api.call('peek', { kind: it.kind, id: it.id }).catch(() => { peeked.delete(it.id); return it; })); return peeked.get(it.id); };
   function hero(items) {
-    if (!items.length) return null;
+    if (!items.length || TV) return null;
     let at = 0;
     let turn = 0;
     let paused = false;
@@ -192,7 +203,7 @@ const App = (() => {
       pic.append(img);
       const name = h('h1', null, d.name);
       if (d.titleArt) { const a = h('img.tart', { src: d.titleArt, alt: d.name, draggable: false }); a.onload = () => name.replaceChildren(a); }
-      const list = h('button.round' + (it.fav ? '.on' : ''), { title: 'My List', 'aria-label': 'My List', onclick: async () => { it.fav = await call('fav', { kind: it.kind, id: it.id }); list.classList.toggle('on', it.fav); toast(it.fav ? 'Added to My List' : 'Removed from My List'); } }, icon('star', 22));
+      const list = h('button.round' + (it.fav ? '.on' : ''), { title: 'Library', 'aria-label': 'In your Library', onclick: async () => { it.fav = await call('fav', { kind: it.kind, id: it.id }); list.classList.toggle('on', it.fav); toast(it.fav ? 'Added to your Library' : 'Removed from your Library'); } }, icon('lib', 22));
       text.replaceChildren(name,
         h('p.facts', null, [d.year, d.runtime && `${d.runtime} min`, d.rating && `★ ${(+d.rating).toFixed(1)}`].filter(Boolean).map((x) => h('span', null, x)), h('span.dim', null, (d.genres || []).slice(0, 3).join(', '))),
         h('p.plot', null, d.plot || ''),
@@ -209,7 +220,7 @@ const App = (() => {
   // ---- home ----
   function row(name, cards, more) {
     if (!cards.length) return null;
-    const strip = h('div.strip', null, cards);
+    const strip = h('div.strip', null, cards, TV && more && h('button.morecard', { onclick: more }, icon('right', 26), 'See all'));
     const by = (d) => strip.scrollBy({ left: d * strip.clientWidth * 0.8, behavior: 'smooth' });
     return h('section.hrow', null,
       h('header', null, h('h2', null, name), h('div.grow'),
@@ -220,23 +231,32 @@ const App = (() => {
   async function home() {
     const games = h('div');
     let banner = null;
+    let showGames = false;
     const draw = async () => {
       const d = await call('home');
-      if (page !== 'home') return;
-      const rows = [
-        row('Continue watching', d.cont.map((p) => contCard(p, draw)), () => go('mylist')), games,
+      const vodOn = d.order.includes('vod');
+      if (d.addons && vodOn) { const r = await Addons.homeRows(); d.extra = r; for (const x of r) d[x.c.type === 'movie' ? 'movies' : 'series'] = x.items; }
+      if (page !== 'home' || document.querySelector('.details')) return; // closing a title draws this again
+      // Groups come in the order this viewer uses them; ones they never touch are left out.
+      const groups = { sports: [games], live: [
         row('Favorite channels', d.favLive.map((c) => channelCard(c, '★')), () => { remember('live', '★'); go('live'); }),
-        row('Recent channels', d.recent.map((c) => channelCard(c, c.cat))),
-        row('My List', d.favs.map(tagged), () => go('mylist')),
-        row(d.votes ? 'Popular movies' : 'Movies', d.movies.map(posterCard1), () => go('vod', 'movie')),
-        row(d.votes ? 'Popular TV shows' : 'TV shows', d.series.map(posterCard1), () => go('vod', 'series'))
-      ].filter(Boolean);
+        row('Recent channels', d.recent.map((c) => channelCard(c, c.cat)))],
+      vod: !vodOn ? [] : [
+        row('Your Library', d.favs.map(tagged), () => go('mylist')),
+        ...(d.extra ? d.extra.map((x) => row(x.c.title, x.items.map(posterCard1), x.more)) : [
+          row(d.votes ? 'Popular movies' : 'Movies', d.movies.map(posterCard1), () => go('vod', 'movie')),
+          row(d.votes ? 'Popular TV shows' : 'TV shows', d.series.map(posterCard1), () => go('vod', 'series'))])
+      ] };
+      showGames = d.order.includes('sports');
+      const rows = [row('Continue watching', d.cont.map((p) => contCard(p, draw)), () => go('mylist')), ...d.order.flatMap((k) => groups[k])].filter(Boolean);
+      if (!rows.length) rows.push(h('div.empty', null, 'Watch something and it shows up here.'));
       const top = view.querySelector('.home')?.scrollTop || 0;
-      banner = banner || hero(d.votes ? mix(d.movies, d.series, 0, 7) : []);
+      banner = banner || hero(d.votes && vodOn ? mix(d.movies, d.series, 0, 7) : []);
       view.replaceChildren(h('div.page.home' + (banner ? '.flush' : ''), null, banner, rows));
       view.firstChild.scrollTop = top;
     };
     const live = async () => {
+      if (!showGames) return;
       const [list, nets] = await Promise.all([api.call('sports', ymd(new Date())).catch(() => []), api.call('sports:networks').catch(() => ({ redzone: [] }))]);
       const t = Date.now();
       const on = list.filter((g) => g.state === 'in' || (g.state === 'pre' && g.start - t < 3 * 3600e3 && g.start > t - 3600e3)).sort(byState);
@@ -292,6 +312,7 @@ const App = (() => {
 
   // ---- movies and TV ----
   function vod(section) {
+    if (Addons.on()) { Addons.page(section); return; }
     const f = { kind: 'board', genre: '', year: '', min: '', cat: '', sort: '', ...last.vod };
     if (section) Object.assign(f, { genre: '', year: '', min: '', cat: '' }, typeof section === 'string' ? { kind: section } : section);
     const NAME = { vod: 'titles', movie: 'movies', series: 'shows' };
@@ -309,7 +330,7 @@ const App = (() => {
       body.scrollTop = 0;
       const sort = f.sort || (facets.votes ? 'hot' : '');
       g = new VirtualGrid(body, {
-        minW: 178, aspect: 1.5, height: 58, gap: 26, render: f.kind === 'vod' ? tagged : posterCard1, empty: `No ${NAME[f.kind]} match these filters.`,
+        ...(TV ? { minW: 140, height: 4 } : { minW: 178, height: 58 }), aspect: 1.5, gap: 26, render: f.kind === 'vod' ? tagged : posterCard1, empty: `No ${NAME[f.kind]} match these filters.`,
         fetch: async (offset, limit) => { const r = await api.call('list', { ...f, sort, q, offset, limit }); count.textContent = `${r.total.toLocaleString()} ${NAME[f.kind]}`; return r; }
       });
     };
@@ -370,31 +391,31 @@ const App = (() => {
     view.replaceChildren(h('div.pane.gpane', null,
       h('header.bar1', null, h('h1', null, 'Movies & TV'), seg, count, h('div.grow'),
         title,
-        h('button.btn', { onclick: () => go('mylist') }, icon('star', 16), 'My List')), bar, body));
+        h('button.btn', { onclick: () => go('mylist') }, icon('lib', 16), 'Library')), bar, body));
     cleanup.push(() => g?.destroy());
     load();
     refreshPage = () => load(true);
   }
 
-  // ---- my list ----
+  // ---- library ----
   async function mylist() {
     let only = last.mylist || '';
     const draw = async () => {
       const d = await call('library');
-      if (page !== 'mylist') return;
+      if (page !== 'mylist' || document.querySelector('.details')) return;
       const top = view.firstChild?.scrollTop || 0;
       const chips = h('div.chips');
       const grid = h('div.pgrid');
       const paint = () => {
-        chips.replaceChildren(...[['', 'All'], ['series', 'TV shows'], ['movie', 'Movies']].map(([k, t]) => h('button.chip' + (only === k ? '.on' : ''), { onclick: () => { only = k; remember('mylist', k); paint(); } }, t)));
-        const list = d.fav.filter((x) => !only || x.kind === only);
+        chips.replaceChildren(...[['', 'All'], ['series', 'TV shows'], ['movie', 'Movies'], (d.fav.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked']].filter(Boolean).map(([k, t]) => h('button.chip' + (only === k ? '.on' : ''), { onclick: () => { only = k; remember('mylist', k); paint(); } }, t)));
+        const list = only === 'liked' ? [...d.liked] : d.fav.filter((x) => !only || (only === 'anime' ? x.anime : x.kind === only && !x.anime));
         // Shows with new episodes float to the top.
         list.sort((a, b) => (b.fresh || 0) - (a.fresh || 0));
-        grid.replaceChildren(...(list.length ? list.map(tagged) : [h('div.empty', null, 'Star a movie or show and it stays here, with the episode you’re on.')]));
+        grid.replaceChildren(...(list.length ? list.map(tagged) : [h('div.empty', null, only === 'liked' ? 'Titles you like or love show up here.' : 'Add a movie or show to your Library and it stays here, with the episode you’re on.')]));
       };
       paint();
-      view.replaceChildren(h('div.page', null, h('header.bar1', null, h('h1', null, 'My List'), h('div.grow'), h('button.btn', { onclick: () => go('vod') }, 'Browse movies & TV')),
-        row('Continue watching', d.next.map((p) => contCard(p, draw))), h('header.bar1', null, h('h2', null, 'Favorites'), chips), grid));
+      view.replaceChildren(h('div.page', null, h('header.bar1', null, h('h1', null, 'Library'), h('div.grow'), h('button.btn', { onclick: () => go('vod') }, 'Browse movies & TV')),
+        row('Continue watching', d.next.map((p) => contCard(p, draw))), h('header.bar1', null, h('h2', null, 'Saved'), chips), grid));
       view.firstChild.scrollTop = top;
     };
     refreshPage = draw;
@@ -604,12 +625,12 @@ const App = (() => {
   const byState = (a, b) => ORDER[a.state] - ORDER[b.state] || a.start - b.start;
   function gameCard(g) {
     const when = g.state === 'pre' ? clock(g.start) : g.detail;
-    return h('button.game.' + g.state, { onclick: () => gameSheet(g) },
+    return about(h('button.game.' + g.state, { onclick: () => gameSheet(g) },
       h('div.gtop', null, h('span', null, g.leagueName), h('span.gstate', null, when)),
       g.teams.length ? g.teams.map((t) => h('div.team' + (g.state === 'post' && !t.win ? '.lost' : ''), null, art(t.logo, t.abbr, 'tlogo'),
         h('span.tname', null, t.rank ? h('small', null, t.rank + ' ') : null, t.name), h('b', null, t.score || (g.state === 'pre' ? h('small', null, t.rec) : ''))))
         : h('div.evname', null, g.name),
-      h('div.gnet', null, g.note || g.nets.slice(0, 3).join(', ')));
+      h('div.gnet', null, g.note || g.nets.slice(0, 3).join(', '))), { game: g, when });
   }
   const liveRow = (c, note) => h('button.drow', { onclick: () => { sheet.close(); playLive(c, c.cat); } }, art(c.logo, c.name.slice(0, 3), 'dlogo'),
     h('div', null, h('b', null, c.name), h('small', null, note)), icon('play', 16));
@@ -619,21 +640,37 @@ const App = (() => {
       h('button.hit', { onclick: () => playLive(c, c.cat) }, h('span.rzname', null, 'RedZone'), h('span', null, 'Every touchdown, every Sunday afternoon game'), h('span.rzplay', null, icon('play', 14), 'Watch')),
       rest.length > 0 && h('button.link', { onclick: () => openSheet(h('h2', null, 'RedZone channels'), h('p.dim', null, 'Try another one if a feed is down.'), h('div.chanlist', null, list.map((x) => liveRow(x, prog(x)?.t || x.cat)))) }, `${rest.length} more`));
   }
+  let gameOpen = false;
+  sheet.addEventListener('close', () => setTimeout(() => { gameOpen = false; }));
   async function gameSheet(g) {
+    gameOpen = true;
     const box = h('div.chanlist', null, h('div.spin.inline'));
     const title = g.teams.length ? g.teams.map((t) => t.full).join(' vs. ') : g.name;
     openSheet(h('h2', null, title), h('p.dim', null, [g.leagueName, g.state === 'pre' ? `${new Date(g.start).toLocaleDateString([], { weekday: 'long' })} ${clock(g.start)}` : g.detail, g.nets.join(', ')].filter(Boolean).join(' · ')), box);
-    const list = await call('sports:channels', g).catch(() => []);
     const item = (c) => liveRow(c, [c.why, prog(c)?.t].filter(Boolean).join(' · '));
-    const best = list.filter((c) => c.exact);
-    const rest = list.filter((c) => !c.exact);
-    const none = S.counts.live
-      ? `None of your channels look like a match${g.state === 'pre' ? ' yet. Game channels are often named shortly before the start.' : '.'}`
-      : 'Add a playlist in Settings to watch from here.';
-    box.replaceChildren(...(best.length ? [h('h3', null, 'Watch on'), ...best.map(item)] : []), ...(rest.length ? [h('h3', null, best.length ? 'Might also have it' : 'Might have it'), ...rest.map(item)] : []),
-      ...(list.length ? [] : [h('p.dim', null, none)]));
+    let sig = null;
+    const show = async (checking, at) => {
+      const list = await call('sports:channels', g).catch(() => []);
+      if (!box.isConnected) return;
+      const now = JSON.stringify([checking, list.map((c) => c.id + c.why)]);
+      if (now === sig) return; // leave it alone while someone is choosing
+      sig = now;
+      const best = list.filter((c) => c.exact);
+      const rest = list.filter((c) => !c.exact);
+      const none = !S.counts.live ? 'Add a playlist in Settings to watch from here.'
+        : checking ? '' : `None of your channels look like a match${g.state === 'pre' ? ' yet' : ''}. Your provider usually adds game channels shortly before the start.${at ? ` Last checked ${clock(at)}.` : ''}`;
+      box.replaceChildren(...(best.length ? [h('h3', null, 'Watch on'), ...best.map(item)] : []), ...(rest.length ? [h('h3', null, best.length ? 'Might also have it' : 'Might have it'), ...rest.map(item)] : []),
+        ...(checking ? [h('p.dim.srcwait', { role: 'status' }, h('i.spin.tiny'), 'Checking for new game channels…')] : []), ...(list.length || !none ? [] : [h('p.dim', null, none)]));
+    };
+    // The channels here may be hours old, and tonight's games get theirs at the last minute.
+    const soon = S.counts.live && g.state !== 'post' && g.start - Date.now() < 12 * 3600e3;
+    await show(soon);
+    if (!soon) return;
+    const f = await api.call('sports:fresh').catch(() => ({}));
+    await show(false, f.at);
   }
   function sports() {
+    api.call('used', 'sports');
     let day = new Date();
     let only = '';
     let games = [];
@@ -667,7 +704,7 @@ const App = (() => {
         list();
       } catch (e) { if (!silent) body.replaceChildren(h('div.empty', null, e.message)); }
     };
-    view.replaceChildren(h('div.page.sports', null, h('header.bar1', null, h('h1', null, 'Sports'), h('div.grow'), h('button.link', { onclick: () => go('settings') }, 'Choose leagues')), pinned, days, chips, body));
+    view.replaceChildren(h('div.page.sports', null, h('header.bar1', null, h('h1', null, 'Sports'), h('div.grow'), h('button.link', { onclick: () => go('settings', 'leagues') }, 'Choose leagues')), pinned, days, chips, body));
     body.replaceChildren(h('div.spin.inline'));
     const pins = async () => {
       const n = await api.call('sports:networks').catch(() => null);
@@ -682,94 +719,9 @@ const App = (() => {
     every(60000, pins);
     paint();
     load();
+    api.call('sports:fresh').catch(() => {}); // get today's game channels ready before a game is opened
     every(30000, () => { if (ymd(day) === ymd(new Date()) && !Player.isFull()) load(true); });
   }
-
-  // ---- movie / show details ----
-  async function details(kind, id, seasonWas, scroll) {
-    const back = page;
-    const closeD = () => { box.remove(); view.classList.remove('under'); detailRefresh = null; if (page === 'mylist' || page === 'home' || page === 'vod') refreshPage?.(); };
-    document.querySelector('.details')?.remove();
-    const box = h('div.details', null, h('button.btn.backb', { onclick: closeD }, icon('left', 16), 'Back'), h('div.spin.inline'));
-    view.append(box);
-    view.classList.add('under');
-    let d;
-    try { d = await api.call('details', { kind, id }); }
-    catch (e) { box.lastChild.replaceWith(h('div.empty', null, e.message)); return; }
-    if (!box.isConnected || back !== page) return;
-    const eps = d.eps || [];
-    const P = d.progress || {};
-    const at = eps.length ? upTo(d) : 0;
-    const seen = eps.some((e) => P[e.id]);
-    const mp = P[id];
-    const part = (p) => p && !p.done && p.pos > 20;
-    const main = kind === 'movie'
-      ? [h('button.btn.primary', { onclick: () => playMovie(d, part(mp) ? mp.pos : 0) }, icon('play', 16), part(mp) ? `Resume at ${hms(mp.pos)}` : 'Play'),
-        part(mp) && h('button.btn', { onclick: () => playMovie(d, 0) }, 'Start over'),
-        h('button.btn', { onclick: async () => { await call('watched', { on: !mp?.done, items: [{ ref: { kind: 'movie', id }, title: d.name, sub: d.year || '', logo: d.logo || '' }] }); details(kind, id); } }, icon('check', 16), mp?.done ? 'Watched' : 'Mark watched')]
-      : eps.length ? [h('button.btn.primary', { onclick: () => { const p = P[eps[at].id]; playEpisode(d, at, part(p) ? p.pos : 0); } }, icon('play', 16), `${seen ? 'Continue' : 'Play'} S${eps[at].s} E${eps[at].e}`)] : [];
-    const favB = h('button.round' + (d.fav ? '.on' : ''), { title: 'My List', 'aria-label': 'My List', 'aria-pressed': String(!!d.fav), onclick: async () => { d.fav = await call('fav', { kind, id }); favB.classList.toggle('on', d.fav); favB.setAttribute('aria-pressed', String(d.fav)); toast(d.fav ? 'Added to My List' : 'Removed from My List'); } }, icon('star', 20));
-    const seasons = [...new Set(eps.map((e) => e.s))];
-    let season = seasons.includes(seasonWas) ? seasonWas : eps[at]?.s;
-    let epQ = '';
-    const list = h('div.eps');
-    const pickSeason = h('select', { 'aria-label': 'Season', onchange: (e) => { season = +e.target.value; drawEps(); } }, seasons.map((n) => h('option', { value: String(n), selected: n === season }, n ? `Season ${n}` : 'Specials')));
-    const step = (n) => { const x = seasons[seasons.indexOf(season) + n]; if (x !== undefined) { season = x; pickSeason.value = String(x); drawEps(); } };
-    const prevB = h('button.arrow', { 'aria-label': 'Previous season', onclick: () => step(-1) }, icon('left', 16));
-    const nextB = h('button.arrow', { 'aria-label': 'Next season', onclick: () => step(1) }, icon('right', 16));
-    const markB = h('button.link');
-    const mark = async (some, on) => {
-      await call('watched', { on, items: some.map((e) => ({ ref: { kind: 'episode', id: e.id, show: id }, title: d.name, sub: epLabel(e), logo: d.logo || '' })) });
-      if (box.isConnected) details(kind, id, season, list.scrollTop);
-    };
-    const drawEps = () => {
-      const these = eps.filter((e) => e.s === season);
-      const all = these.every((e) => P[e.id]?.done);
-      prevB.disabled = season === seasons[0];
-      nextB.disabled = season === seasons[seasons.length - 1];
-      markB.textContent = all ? 'Mark season unwatched' : 'Mark season watched';
-      markB.onclick = () => mark(these, !all);
-      const shown = epQ ? eps.filter((e) => `${e.title} e${e.e}`.toLowerCase().includes(epQ)) : these;
-      list.replaceChildren(...(shown.length ? shown.map((e) => {
-        const i = eps.indexOf(e);
-        const p = P[e.id];
-        return h('div.eprow' + (i === at ? '.cur' : ''), null, h('button.ep' + (p?.done ? '.seen' : ''), { title: e.plot || null, onclick: () => playEpisode(d, i, part(p) ? p.pos : 0) },
-          h('div.ethumb', null, art(e.logo, String(e.e), 'eimg'), p && h('div.pbar', null, h('i', { style: `width:${Math.min(100, p.pos / p.dur * 100)}%` }))),
-          h('div.etext', null, h('b', null, `${epQ ? `S${e.s} · ` : ''}${e.e}. ${e.title || 'Episode ' + e.e}`), e.plot && h('p', null, e.plot))),
-        h('button.tick' + (p?.done ? '.on' : ''), { title: p?.done ? 'Mark unwatched' : 'Mark watched', 'aria-label': `${p?.done ? 'Mark unwatched' : 'Mark watched'}: ${epLabel(e)}`, onclick: () => mark([e], !p?.done) }, icon('check', 14)));
-      }) : [h('div.empty', null, 'No episodes match.')]));
-    };
-    const heading = h('h1', null, d.name);
-    if (d.titleArt) {
-      // Swap in the title's own lettering once it has loaded; the plain name stays if there is none.
-      const im = h('img.tart', { src: d.titleArt, alt: d.name, draggable: false });
-      im.onload = () => { heading.classList.add('arted'); heading.replaceChildren(im); };
-    }
-    const meta = [d.runtime && `${d.runtime} min`, d.year, d.rating && `★ ${(+d.rating).toFixed(1)}`].filter(Boolean);
-    const pills = (label, names, click) => names.length > 0 && h('div.pills', null, h('h4', null, label), names.map((n) => (click ? h('button.pill', { onclick: () => click(n) }, n) : h('span.pill', null, n))));
-    const split = (v) => String(v || '').split(',').map((x) => x.trim()).filter(Boolean);
-    const known = kind === 'movie' || kind === 'series' ? await api.call('facets', kind).then((x) => new Set(x.genres.map((n) => n.name))).catch(() => new Set()) : new Set();
-    if (!box.isConnected) return;
-    const genres = d.genres?.length ? d.genres : split(d.genre);
-    box.replaceChildren(...[
-      d.back && h('img.backdrop', { src: d.back, alt: '', onerror: (e) => e.target.remove() }), h('div.shade'),
-      h('div.dinfo', null, h('button.btn.backb', { onclick: closeD }, icon('left', 16), 'Back'),
-        h('div.dtext', null, heading, h('p.facts', null, meta.map((x) => h('span', null, x))), d.plot && h('p.plot', null, d.plot),
-          h('div.pills', null, h('h4', null, 'Genres'), genres.map((n) => (known.has(n) ? h('button.pill', { title: `More ${n}`, onclick: () => go('vod', { kind, genre: n }) }, n) : h('span.pill', null, n)))),
-          pills('Cast', split(d.cast)), pills('Director', split(d.director)), h('div.row.acts', null, main, favB))),
-      kind === 'series' && h('aside.dside', null, eps.length ? [h('div.sbar', null, prevB, pickSeason, nextB),
-        h('div.sbar', null, h('input', { type: 'search', placeholder: 'Find an episode', 'aria-label': 'Find an episode', oninput: (e) => { epQ = e.target.value.trim().toLowerCase(); drawEps(); } }), markB), list] : h('div.empty', null, 'Your provider lists no episodes for this show.'))
-    ].filter(Boolean));
-    if (!genres.length) box.querySelector('.pills')?.remove();
-    if (eps.length) {
-      drawEps();
-      if (scroll != null) list.scrollTop = scroll; else list.querySelector('.cur')?.scrollIntoView({ block: 'center' });
-    }
-    detailRefresh = () => details(kind, id, season);
-    cleanup.push(() => { detailRefresh = null; view.classList.remove('under'); });
-  }
-  let detailRefresh = null;
-  const closeDetails = () => { const b = document.querySelector('.details .backb'); if (b) b.click(); return !!b; };
 
   // ---- search ----
   function search() {
@@ -779,8 +731,18 @@ const App = (() => {
       if (q.trim().length < 2) { out.replaceChildren(h('div.empty', null, 'Search channels, what’s on now, movies and shows.')); return; }
       const r = await call('search', q);
       if (q !== lastSearch || page !== 'search') return;
-      const rows = [row('On now', r.on.map((c) => channelCard(c, c.cat))), row('Channels', r.live.map((c) => channelCard(c, c.cat))), row('Movies', r.movie.map(posterCard1)), row('TV shows', r.series.map(posterCard1))].filter(Boolean);
-      out.replaceChildren(...(rows.length ? rows : [h('div.empty', null, `Nothing matches “${q.trim()}”.`)]));
+      // Channels are found at once; add-ons have to be asked, so wait for a pause in the typing.
+      const paint = (vods, waiting) => {
+        const rows = [row('On now', r.on.map((c) => channelCard(c, c.cat))), row('Channels', r.live.map((c) => channelCard(c, c.cat))), row('Movies', vods.movie.map(posterCard1)), row('TV shows', vods.series.map(posterCard1))].filter(Boolean);
+        if (waiting) rows.push(h('div.spin.inline'));
+        out.replaceChildren(...(rows.length ? rows : [h('div.empty', null, vods.errors?.length ? `Nothing found. ${vods.errors[0]}` : `Nothing matches “${q.trim()}”.`)]));
+      };
+      if (!Addons.on()) { paint(r); return; }
+      paint({ movie: [], series: [] }, true);
+      await new Promise((ok) => setTimeout(ok, 350));
+      if (q !== lastSearch || page !== 'search') return;
+      const found = await api.call('vod:search', q.trim()).catch((e) => ({ movie: [], series: [], errors: [e.message] }));
+      if (q === lastSearch && page === 'search') paint(found);
     };
     view.replaceChildren(h('div.page', null, out));
     searchBox.value = lastSearch;
@@ -790,56 +752,7 @@ const App = (() => {
   }
 
   // ---- settings ----
-  const many = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
   const apply = (b) => { S = b; drawNav(); };
-  function settings() {
-    const s = S.settings;
-    const save = async (patch) => { apply(await call('settings:save', patch)); };
-    const toggle = (key, label, hint) => h('label.set', null, h('div', null, h('b', null, label), h('small', null, hint)), h('input', { type: 'checkbox', checked: !!s[key], onchange: (e) => save({ [key]: e.target.checked }) }));
-    const langs = [['', 'Off'], ['en', 'English'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German'], ['pt', 'Portuguese'], ['it', 'Italian']];
-    const srcRow = (x) => {
-      const a = (S.status.accounts || {})[x.id];
-      const acc = a && a.account;
-      const e = (S.status.errors || {})[x.id];
-      return h('div.set', null, h('div', null, h('b', null, x.name),
-        h('small', null, a ? `${many(a.live, 'channel')}, ${many(a.movie, 'movie')}, ${many(a.series, 'show')}. Updated ${new Date(a.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.` : S.status.loading ? 'Loading…' : 'Not loaded yet.'),
-        acc && h('small', null, [acc.expires && `Subscription ends ${new Date(acc.expires).toLocaleDateString()}`, acc.max && `${acc.max} connection${acc.max > 1 ? 's' : ''} allowed`].filter(Boolean).join('. ')),
-        e && h('small.bad', null, e)), h('button.btn', { onclick: () => editSource(x) }, 'Edit'));
-    };
-    const top = view.querySelector('.page')?.scrollTop || 0;
-    view.replaceChildren(h('div.page.settings', null, h('h1', null, 'Settings'),
-      !S.ffmpeg && h('div.set.warn', null, h('div', null, h('b', null, 'ffmpeg is missing'), h('small', null, 'It normally comes with the app. Reinstall Homestand, or choose a folder containing ffmpeg.exe and ffprobe.exe.')), h('button.btn', { onclick: async () => { apply(await call('pickFfmpeg')); settings(); } }, 'Choose folder')),
-      h('h2', null, 'Playlists'), s.sources.map(srcRow),
-      h('div.row', null, h('button.btn.primary', { onclick: () => editSource() }, 'Add playlist'),
-        s.sources.length > 0 && h('button.btn', { disabled: !!S.status.loading, onclick: () => call('refresh') }, S.status.loading ? 'Updating…' : 'Update now')),
-      h('h2', null, 'My channels'),
-      h('div.set', null, h('div', null, h('b', null, areaText()), h('small', null, `${(S.counts.shown || 0).toLocaleString()} of ${(S.counts.live || 0).toLocaleString()} channels listed. Choose a cable lineup, US only, or everything, and set your city.`)), h('button.btn', { disabled: !S.counts.live, onclick: areaSheet }, 'Change')),
-      h('h2', null, 'Sidebar'),
-      h('p.dim.hint', null, 'You can also drag sections in the sidebar itself.'),
-      navOrder().map((id, i, all) => {
-        const move = (d) => { const n = [...all]; n.splice(i, 1); n.splice(i + d, 0, id); saveNav(n).then(settings); };
-        const hidden = s.navHidden.includes(id);
-        return h('div.set.navset', null, h('div', null, h('b', null, LABEL[id]), CHILD[id] && h('small', null, `Includes ${LABEL[CHILD[id]]}`)), h('div.grow'),
-          h('button.arrow', { disabled: i === 0, 'aria-label': `Move ${LABEL[id]} up`, onclick: () => move(-1) }, icon('up', 16)),
-          h('button.arrow', { disabled: i === all.length - 1, 'aria-label': `Move ${LABEL[id]} down`, onclick: () => move(1) }, icon('down', 16)),
-          h('input', { type: 'checkbox', checked: !hidden, 'aria-label': `Show ${LABEL[id]}`, onchange: () => { save({ navHidden: hidden ? s.navHidden.filter((x) => x !== id) : [...s.navHidden, id] }).then(settings); } }));
-      }),
-      h('h2', null, 'Playback'),
-      toggle('autoNext', 'Play the next episode automatically', 'When an episode ends, start the one after it.'),
-      toggle('surround', '5.1 surround sound', 'Turn on if your PC is connected to a surround system. Leave off for headphones or stereo speakers.'),
-      h('label.set', null, h('div', null, h('b', null, 'Subtitles'), h('small', null, 'Turn these on whenever a movie or show has them.')), h('select', { onchange: (e) => save({ subLang: e.target.value }) }, langs.map(([v, t]) => h('option', { value: v, selected: v === s.subLang }, t)))),
-      h('label.set', null, h('div', null, h('b', null, 'HDR output'), h('small', null, 'For an HDR monitor with HDR switched on in Windows (Win + Alt + B). When off, HDR movies are converted to look right on a normal screen. Changing this restarts Homestand.')),
-        h('input', { type: 'checkbox', checked: !!s.hdr, onchange: async (e) => { await save({ hdr: e.target.checked }); call('restart'); } })),
-      h('h2', null, 'Information'),
-      toggle('fetchInfo', 'Look up posters, genres and descriptions', 'Uses Cinemeta, Metahub and IMDb, which are public movie databases. The first two are sent the titles or IMDb numbers you browse. IMDb data is a 240 MB download, at most every two weeks unless many new titles appear.'),
-      h('h2', null, 'Sports leagues'),
-      h('div.chips', null, S.leagues.map((l) => h('button.chip' + (s.leagues.includes(l.id) ? '.on' : ''), {
-        'aria-pressed': String(s.leagues.includes(l.id)),
-        onclick: async (e) => { const b = e.currentTarget; const on = !s.leagues.includes(l.id); s.leagues = on ? [...s.leagues, l.id] : s.leagues.filter((x) => x !== l.id); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); await save({ leagues: s.leagues }); }
-      }, l.name)))));
-    view.firstChild.scrollTop = top;
-    refreshPage = () => { if (!sheet.open) settings(); };
-  }
 
   function editSource(x) {
     let type = x ? x.type : 'm3u';
@@ -870,7 +783,7 @@ const App = (() => {
         id: x?.id, type, name: name.input.value, epgUrl: epgU.input.value, userAgent: ua.input.value, host: host.input.value, username: user.input.value, password: pass.input.value,
         urls: [...links.children].map((r) => ({ url: r.children[0].value, kind: r.children[1].value }))
       };
-      try { apply(await api.call('source:save', body)); sheet.close(); go('settings'); } catch (er) { bad.textContent = er.message; }
+      try { apply(await api.call('source:save', body)); sheet.close(); go('settings', 'lists'); } catch (er) { bad.textContent = er.message; }
     };
     let armed = false;
     const remove = x && h('button.btn', {
@@ -878,7 +791,7 @@ const App = (() => {
         if (!armed) { armed = true; remove.textContent = 'Click again to remove'; remove.classList.add('danger'); return; }
         apply(await call('source:remove', x.id));
         sheet.close();
-        go('settings');
+        go('settings', 'lists');
       }
     }, 'Remove');
     openSheet(h('form', { onsubmit: submit }, h('h2', null, x ? 'Edit playlist' : 'Add playlist'), seg, name, m3u, xt, h('details', null, h('summary', null, 'More options'), epgU, ua), bad,
@@ -886,15 +799,41 @@ const App = (() => {
     name.input.focus();
   }
 
-  const PAGES = { home, live: channels, guide, sports, vod, mylist, search, settings };
+  const Addons = makeAddons({
+    view, call, go, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, mix,
+    state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
+  });
+  const Title = makeTitle({
+    view, call, go, Addons, playMovie, playEpisode, episode, epLabel, upTo,
+    page: () => page, refreshPage: () => refreshPage?.(), onLeave: (f) => cleanup.push(f)
+  });
+  const details = Title.details;
+  // Looks that depend on settings: subtitles in the player, and spoiler blur.
+  function styled() {
+    document.body.classList.toggle('blurnew', !!S.settings.blurNew);
+    Player.restyle(S.settings);
+  }
+  const Settings = makeSettings({
+    view, call, go, Addons, openSheet, sheet, remember, last, apply, navOrder, saveNav, areaText, areaSheet, editSource, LABEL, CHILD, styled,
+    state: () => S, setRefresh: (f) => { refreshPage = f; }
+  });
+  const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75];
+  function zoom(by) {
+    const i = ZOOMS.reduce((b, z, n) => (Math.abs(z - S.settings.zoom) < Math.abs(ZOOMS[b] - S.settings.zoom) ? n : b), 0);
+    const z = by ? ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i + by))] : 1;
+    Settings.save({ zoom: z });
+    toast(`Interface size ${Math.round(z * 100)}%`);
+  }
+  const PAGES = { home, live: channels, guide, sports, vod, mylist, search, settings: Settings.page };
 
   // ---- app-wide ----
   document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && (e.key === 'k' || e.key === 'f')) { e.preventDefault(); if (Player.isFull()) Player.key({ key: 'Escape' }); go('search'); return; }
+    if (e.ctrlKey && ['+', '=', '-', '_', '0'].includes(e.key)) { e.preventDefault(); zoom(e.key === '0' ? 0 : e.key === '-' || e.key === '_' ? -1 : 1); return; }
     if (sheet.open || e.ctrlKey || e.altKey || e.metaKey) return;
     if (Player.key(e)) { e.preventDefault(); return; }
     if (e.key === 'F11') { e.preventDefault(); api.call('fullscreen'); }
-    if (e.key === 'Escape') closeDetails();
+    if (e.key === 'Escape') Title.close();
   });
   const had = () => (S.counts.live || 0) + (S.counts.movie || 0) + (S.counts.series || 0);
   const changed = debounce(() => { if (!Player.isFull() && !document.querySelector('.details')) refreshPage?.(); }, 250);
@@ -905,17 +844,22 @@ const App = (() => {
     S.counts = d.counts;
     const t = document.querySelector('.navstatus');
     if (t) t.textContent = d.status.text || '';
-    if (!before && had() && page !== 'settings') { go(page); return; }
+    if (!before && had() && view.querySelector('.welcome:not(.choose)')) { go(page); return; }
     if (sig !== JSON.stringify([S.status.loading, S.status.errors, S.status.guideAt, S.status.factsAt, S.counts])) changed();
     else if (!had() && S.status.loading) { const p = document.querySelector('.welcome p'); if (p) p.textContent = S.status.text; }
   });
   api.on('cursor', (c) => document.body.classList.toggle('near', c.near));
+  // The player has nothing to go on for this title (first time, or last time's source is gone).
+  function chooseSource(ref) {
+    if (page !== 'home' && page !== 'vod' && page !== 'mylist' && page !== 'search') go('vod');
+    details(ref.show ? 'series' : 'movie', ref.show || ref.id, ref.s, null, ref.id);
+  }
   // Back from the player: show updated progress and "continue watching".
   function resumed() {
-    if (detailRefresh) detailRefresh();
-    else if (page === 'home' || page === 'mylist') setTimeout(() => refreshPage?.(), 60);
+    if (Title.refresh()) return;
+    if (page === 'home' || page === 'mylist') setTimeout(() => refreshPage?.(), 60);
   }
 
-  api.call('boot').then((b) => { S = b; go('home'); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
-  return { playLive, resumed, go, get settings() { return S.settings; } };
+  api.call('boot').then((b) => { S = b; styled(); go('home'); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
+  return { playLive, resumed, chooseSource, peek, playFrom: (d, i) => { const p = d.progress[d.eps[i].id]; playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0); }, go, save: (p) => Settings.save(p), get settings() { return S.settings; } };
 })();

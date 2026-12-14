@@ -3,10 +3,13 @@
 // subtitle tracks. ffmpeg would open every one of them before playing, which is slow and can get the
 // server to refuse us, so we read the menu here and open only what's being watched.
 
+// userAgent: a name, or the full set of headers when the link needs more than that.
+const asHeaders = (u) => (typeof u === 'string' ? { 'User-Agent': u } : u);
+
 async function get(url, userAgent, timeout = 15000) {
   for (let n = 0; ; n++) {
     let res;
-    try { res = await fetch(url, { headers: { 'User-Agent': userAgent }, signal: AbortSignal.timeout(timeout) }); }
+    try { res = await fetch(url, { headers: asHeaders(userAgent), signal: AbortSignal.timeout(timeout) }); }
     catch (e) { if (n >= 2) throw e; }
     if (res && res.ok) return res;
     if (res && (res.status < 500 || n >= 2)) throw Object.assign(new Error(`Server returned ${res.status}`), { status: res.status });
@@ -55,7 +58,7 @@ async function openMaster(url, userAgent, surround) {
   let text;
   let base;
   try {
-    const res = await fetch(url, { headers: { 'User-Agent': userAgent }, signal: ctl.signal });
+    const res = await fetch(url, { headers: asHeaders(userAgent), signal: ctl.signal });
     if (!res.ok) throw Object.assign(new Error(`Server returned ${res.status}`), { status: res.status });
     base = res.url;
     const type = res.headers.get('content-type') || '';

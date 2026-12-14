@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert'); const Module = require('module');
-const load = Module._load; Module._load = (r, ...a) => (r === 'electron' ? { app: { getPath: () => require('os').tmpdir() + '/homestand-unit' }, safeStorage: {} } : load(r, ...a));
+const load = Module._load; Module._load = (r, ...a) => (r === 'electron' ? { app: { getPath: () => require('os').tmpdir() + '/homestand-unit' }, safeStorage: { isEncryptionAvailable: () => false } } : load(r, ...a));
 const pl = require('../src/main/playlist'); const epg = require('../src/main/epg'); const sports = require('../src/main/sports'); const media = require('../src/main/media');
 
 test('titles keep commas and quoted commas', () => {
@@ -82,4 +82,89 @@ test('area filter: country, city stations, and one copy of each cable network', 
   assert.deepEqual(names({ show: 'us', place: 'Dallas TX' }), ['FOX (KDFW) Dallas TX', 'TNT (West) US', 'TNT (East) US', 'ESPN US', 'Odd Local Thing']);
   assert.deepEqual(area.places(list).map((p) => p.name), ['Dallas TX', 'Houston TX']);
   assert.equal(area.inspect(ch('ABC (WJLA) District of Columbia')).place, 'Washington DC');
+});
+
+test('add-on links: what people paste becomes a manifest address, and requests keep the settings in the link', () => {
+  const a = require('../src/main/addons');
+  assert.equal(a.manifestUrl('stremio://h.com/abc/manifest.json'), 'https://h.com/abc/manifest.json');
+  assert.equal(a.manifestUrl(' https://h.com/x=1%7Cy=2/configure '), 'https://h.com/x=1%7Cy=2/manifest.json');
+  assert.equal(a.manifestUrl('h.com'), 'https://h.com/manifest.json');
+  assert.throws(() => a.manifestUrl('file:///C:/x/manifest.json'), /https/); assert.throws(() => a.manifestUrl('https://h.com/stremio/v1'), /old add-on format/);
+  assert.equal(a.resourceUrl('https://h.com/x=1%7Cy=2/manifest.json', 'stream', 'series', 'tt1:2:3'), 'https://h.com/x=1%7Cy=2/stream/series/tt1%3A2%3A3.json');
+  assert.equal(a.resourceUrl('https://h.com/manifest.json?k=1', 'catalog', 'movie', 'top', { genre: 'Sci-Fi & More', skip: 50, search: '' }), 'https://h.com/catalog/movie/top/genre=Sci-Fi%20%26%20More&skip=50.json?k=1');
+  assert.throws(() => a.checkManifest({ a: 1 }), /isn't an add-on/);
+});
+test('add-ons are only asked for what they offer', () => {
+  const { handles } = require('../src/main/addons');
+  const m = { types: ['movie', 'series'], idPrefixes: ['tt'], resources: ['meta', { name: 'stream', types: ['movie'], idPrefixes: ['tt', 'kitsu:'] }] };
+  assert.ok(handles(m, 'meta', 'series', 'tt1')); assert.ok(!handles(m, 'meta', 'movie', 'kitsu:1')); assert.ok(handles(m, 'stream', 'movie', 'kitsu:1'));
+  assert.ok(!handles(m, 'stream', 'series', 'tt1')); assert.ok(!handles(m, 'subtitles', 'movie', 'tt1'));
+});
+test('carrying on: same file first, then the matching release for another episode, else ask', () => {
+  const vod = require('../src/main/vod');
+  const s = (n, file, group, how = 'play') => { vod.found.set(n, { s: { url: 'http://h/', behaviorHints: { filename: file, bingeGroup: group } } }); return { n, how }; };
+  const raw = [s(-1, 'a.720', 'g720'), s(-2, 'a.1080', 'g1080'), s(-3, 'b.1080', 'g1080')];
+  const pick = { video: 'a|series|x:1:1', file: 'b.1080', group: 'g1080' };
+  assert.equal(vod.match(raw, pick, 'a|series|x:1:1').n, -3); assert.equal(vod.match(raw, pick, 'a|series|x:1:2').n, -2);
+  assert.equal(vod.match(raw, { ...pick, group: 'other' }, 'a|series|x:1:2'), null);
+});
+test('SRT subtitles: commas, styling tags and line endings; specials sort last and future episodes are marked', () => {
+  const vod = require('../src/main/vod');
+  assert.deepEqual(vod.parseSubs('\uFEFF1\r\n00:00:01,500 --> 00:00:02,000\r\n{\\an8}<font color="#fff">Hi, 5,000 of you</font>\r\n\r\n2\r\n01:00:00,000 --> 01:00:01,000\r\n<i>A</i>\r\nB\r\n'),
+    [{ s: 1.5, e: 2, t: 'Hi, 5,000 of you' }, { s: 3600, e: 3601, t: '<i>A</i>\nB' }]);
+  const e = vod.episodesOf({ videos: [{ id: 'x:0:1', season: 0, episode: 1 }, { id: 'x:1:1', season: 1, episode: 1, released: '2090-01-01' }] }, 'series');
+  assert.deepEqual(e.map((x) => [x.id, x.s, x.soon > 0]), [['a|series|x:1:1', 1, true], ['a|series|x:0:1', 0, false]]);
+});
+
+test('imported watched episodes: bits line up, even after episodes were added in front', () => {
+  const { watchedIds, convert } = require('../src/main/importer');
+  const ids = Array.from({ length: 9 }, (_, i) => `tt2934286:1:${i + 1}`);
+  const saved = 'tt2934286:1:5:5:eJyTZwAAAEAAIA=='; // the example from the format's own documentation
+  assert.deepEqual(watchedIds(saved, ids), ids.slice(0, 5));
+  assert.deepEqual(watchedIds(saved, ['new', ...ids]), ids.slice(0, 5));
+  assert.deepEqual(watchedIds(saved, ids.slice(2)), ids.slice(2, 5));
+  assert.deepEqual(watchedIds(saved, ['other']), []); assert.deepEqual(watchedIds('junk', ids), []);
+  const r = convert({ _id: 'tt2934286', type: 'series', name: 'S', state: { watched: saved, video_id: 'tt2934286:1:6', timeOffset: 600000, duration: 1200000, lastWatched: '2025-01-01T00:00:00Z' } }, { videos: ids.map((id, i) => ({ id, season: 1, episode: i + 1 })) });
+  assert.equal(r.progress.length, 6); assert.ok(r.progress.slice(0, 5).every((p) => p.done)); assert.deepEqual([r.progress[5].done, r.progress[5].pos, r.hide], [false, 600, false]);
+  assert.ok(r.progress.every((p, i) => !i || p.ts > r.progress[i - 1].ts));
+});
+test('anime is animation made mainly in Japan', () => {
+  const { isAnime } = require('../src/main/vod');
+  const a = (country, type = 'series', genres = ['Animation']) => isAnime({ id: 'tt1', country, genres }, type);
+  assert.ok(a('Japan')); assert.ok(a('Japan, United States')); assert.ok(!a('United States, Japan')); assert.ok(!a('Japan, United States', 'movie')); assert.ok(!a('Japan', 'series', ['Drama']));
+  assert.ok(isAnime({ id: 'kitsu:1' }, 'series'));
+});
+test('backups: a wiped device gets everything back, ids follow a re-added playlist, and newer records win', () => {
+  const store = require('../src/main/store'); const backup = require('../src/main/backup');
+  const st = store.getState(); const wipe = () => { for (const k of ['progress', 'hidden', 'epCount', 'titles', 'picks', 'use', 'rate']) st[k] = {}; st.fav = { live: [], movie: [], series: [] }; st.recent = []; };
+  wipe();
+  store.save({ sources: [{ id: 'aaaa1111', type: 'm3u', name: 'P', urls: [{ url: 'http://h/SECRET.m3u', kind: 'auto' }], epgUrl: '', userAgent: '' }], addons: [{ id: 'ad1ad1ad', url: 'https://x.test/KEY/manifest.json', manifest: { id: 'x', name: 'X', resources: ['stream'] } }], subSize: 125, zoom: 1.5 });
+  Object.assign(st.fav, { live: ['aaaa1111chan'], movie: ['a|movie|tt1'] });
+  st.titles['a|movie|tt1'] = { id: 'a|movie|tt1', kind: 'movie', name: 'One', logo: '', year: '1999', rating: 7, genres: [], anime: false };
+  st.progress['a|movie|tt1'] = { key: 'a|movie|tt1', ref: { kind: 'movie', id: 'a|movie|tt1' }, title: 'One', pos: 50, dur: 100, ts: 1000, done: false };
+  st.progress.aaaa1111ep = { key: 'aaaa1111ep', ref: { kind: 'episode', id: 'aaaa1111ep', show: 'aaaa1111show', s: 1, e: 2 }, title: 'S', pos: 1, dur: 1, ts: 2000, done: true };
+  st.rate['a|movie|tt1'] = { v: 'love', ts: 5 }; st.picks['a|movie|tt1'] = { addon: 'ad1ad1ad', video: 'a|movie|tt1', file: 'f', group: 'g' };
+  const full = JSON.stringify(backup.make(true)); const bare = JSON.stringify(backup.make(false));
+  assert.ok(!/SECRET|KEY/.test(bare)); assert.ok(/SECRET/.test(full));
+  const all = { history: true, prefs: true, links: true };
+  wipe(); store.save({ sources: [], addons: [], subSize: 100, zoom: 1 });
+  const r = backup.restore(backup.parse(full), all);
+  assert.deepEqual([r.saved, r.watched, r.liked, r.playlists, r.addons], [1, 1, 1, 1, 1]);
+  assert.equal(store.load().subSize, 125); assert.equal(store.load().addons[0].url, 'https://x.test/KEY/manifest.json'); assert.equal(st.picks['a|movie|tt1'].addon, 'ad1ad1ad');
+  const again = backup.restore(backup.parse(full), all); assert.deepEqual([again.saved, again.playlists, again.addons], [0, 0, 0]); // nothing doubles
+  // The same playlist, added by hand on the new device, has another id.
+  wipe(); store.save({ sources: [{ ...store.load().sources[0], id: 'bbbb2222' }] }); st.progress['a|movie|tt1'] = { key: 'a|movie|tt1', ref: { kind: 'movie', id: 'a|movie|tt1' }, pos: 90, dur: 100, ts: 9000, done: false };
+  backup.restore(backup.parse(bare), all);
+  assert.deepEqual(st.fav.live, ['bbbb2222chan']); assert.equal(st.progress.bbbb2222ep.ref.show, 'bbbb2222show'); assert.equal(st.progress['a|movie|tt1'].pos, 90);
+  assert.throws(() => backup.parse('{"a":1}'), /isn't a Homestand backup/); assert.throws(() => backup.parse('nope'), /damaged/);
+  const other = { ...JSON.parse(full), device: 'other', prefs: { zoom: 2, subSize: 'big', subColor: 'red;x:url(y)' } }; store.save({ zoom: 1 }); backup.restore(other, all);
+  assert.equal(store.load().zoom, 1); assert.equal(store.load().subSize, 125); assert.equal(store.load().subColor, '#ffffff');
+  wipe(); store.saveState(true);
+});
+test('games match channels named by city, short code or local station, but not another league', () => {
+  const cat = require('../src/main/catalog'); const was = cat.live;
+  const t = (full, loc, nick, abbr) => ({ name: nick, full, loc, nick, abbr }); const g = { league: 'nhl', name: 'Anaheim Ducks at Toronto Maple Leafs', state: 'in', start: Date.now(), nets: ['KCOP', 'MSG'], teams: [t('Anaheim Ducks', 'Anaheim', 'Ducks', 'ANA'), t('Toronto Maple Leafs', 'Toronto', 'Maple Leafs', 'TOR')] };
+  const names = ['Anaheim @ Toronto', 'NHL: ANA vs. TOR', 'MNT (KCOP) Los Angeles CA', 'MSG US', 'MSG 2 US', 'MLB | Anaheim @ Toronto', 'Toronto News', 'NHL 001'];
+  cat.live = () => names.map((name, i) => ({ id: 'x' + i, name, cat: 'Events' }));
+  try { const r = Object.fromEntries(sports.channelsFor(g).map((c) => [c.name, c.why])); assert.deepEqual(r, { 'NHL: ANA vs. TOR': 'This game', 'MNT (KCOP) Los Angeles CA': 'KCOP', 'Anaheim @ Toronto': 'Same cities', 'MSG US': 'MSG' }); } finally { cat.live = was; }
 });

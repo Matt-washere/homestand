@@ -25,6 +25,13 @@ const ICONS = {
   cog: 'M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8zM10.4 3h3.2l.5 2.5 1.8.8 2.1-1.4 2.2 2.2-1.4 2.1.8 1.8 2.4.5v3.1l-2.4.5-.8 1.8 1.4 2.1-2.2 2.2-2.1-1.4-1.8.8-.5 2.4h-3.2l-.5-2.4-1.8-.8L6 21.2 3.800 19l1.4-2.100-.8-1.800L2 14.600v-3.100l2.400-.5.8-1.800L3.800 7.100 6 4.900l2.100 1.400 1.800-.8z',
   pin: 'M12 21s7-6.200 7-11.500A7 7 0 0 0 5 9.500C5 14.800 12 21 12 21zM12 7a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5z',
   info: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v5.5M12 7.6v.1',
+  lib: 'M4 10h16v10H4zM6 6.500h12M8 3.500h8',
+  eye: 'M2.500 12S6 5.500 12 5.500 21.500 12 21.500 12 18 18.500 12 18.500 2.500 12 2.500 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  thumb: 'M7 10.500v9H3.500v-9zM7 10.500L11 3.500c1.500 0 2.500 1 2.500 2.500L13 9.500h5.500c1.200 0 2 1 1.800 2.200l-1.300 6c-.2 1-1 1.800-2 1.800H7',
+  heart: 'M12 20S3.500 15 3.500 9a4.500 4.500 0 0 1 8.500-2 4.500 4.500 0 0 1 8.500 2c0 6-8.500 11-8.500 11z',
+  clap: 'M3.500 10h17v10h-17zM3.500 10l-.7-3.500L19 3.300l.7 3.400zM8 5.500l2.500 3.200M13 4.500l2.500 3.200',
+  grid: 'M4 4h6.500v6.500H4zM13.500 4H20v6.500h-6.500zM4 13.500h6.500V20H4zM13.500 13.500H20V20h-6.500z',
+  keys: 'M3 6h18v12H3zM6.500 9.500h.1M10 9.500h.1M14 9.500h.1M17.500 9.500h.1M7.500 14.500h9',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
   play: 'M7 4l13 8-13 8z',
@@ -44,6 +51,8 @@ const ICONS = {
   right: 'M9 5l7 7-7 7',
   up: 'M5 15l7-7 7 7',
   down: 'M5 9l7 7 7-7',
+  minus: 'M5 12h14',
+  plus: 'M5 12h14M12 5v14',
   check: 'M4 12.5l5.5 5.5L20 6.5',
   star: 'M12 3.5l2.7 5.6 6.1.8-4.5 4.2 1.1 6.1L12 17.3l-5.4 2.9 1.1-6.1L3.2 9.9l6.1-.8z'
 };
@@ -97,7 +106,7 @@ class VirtualGrid {
     this.total = null;
     this.gen = 0;
     this.PAGE = 60;
-    this.inner = h('div.vinner');
+    this.inner = h('div.vinner', null, h('div.spin.inline'));
     host.replaceChildren(this.inner);
     this.onScroll = () => { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); };
     host.addEventListener('scroll', this.onScroll);
@@ -125,6 +134,7 @@ class VirtualGrid {
     catch (e) { if (gen === this.gen) { this.pages.delete(p); toast(e.message); } return; }
     if (gen !== this.gen) return;
     this.pages.set(p, r.items);
+    if (this.total == null) this.inner.replaceChildren();
     if (this.total !== r.total) { this.total = r.total; this.measure(); }
     if (!this.total) { this.showEmpty(); return; }
     for (let i = p * this.PAGE; i < (p + 1) * this.PAGE; i++) {
@@ -141,6 +151,7 @@ class VirtualGrid {
     const r = await this.fetch(first * this.PAGE, this.PAGE).catch(() => null);
     if (!r || gen !== this.gen) return;
     this.pages = new Map([[first, r.items]]);
+    if (this.total == null) this.inner.replaceChildren();
     this.total = r.total;
     if (!this.total) { this.showEmpty(); return; }
     this.inner.querySelector('.empty')?.remove();
