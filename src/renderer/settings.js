@@ -91,7 +91,7 @@ const makeSettings = (x) => {
         e && h('small.bad', null, e)), h('button.btn', { onclick: () => x.editSource(q) }, 'Edit'));
     };
     return [card('Playlists', s.sources.map(src), h('div.set', null, label(s.sources.length ? 'Add another' : 'No playlist yet', s.sources.length ? '' : 'Add the M3U link or server login from your TV provider.'),
-      h('div.row', null, s.sources.length > 0 && h('button.btn', { disabled: !!status.loading, onclick: () => call('refresh') }, status.loading ? 'Updating…' : 'Update now'), h('button.btn.primary', { onclick: () => x.editSource() }, 'Add playlist')))),
+      h('div.row', null, s.sources.length > 0 && h('button.btn', { disabled: !!status.loading, onclick: () => call('refresh') }, status.loading ? 'Updating…' : 'Update now'), TV && h('button.btn', { onclick: phoneSetup }, 'From your phone'), h('button.btn.primary', { onclick: () => x.editSource() }, 'Add playlist')))),
     card('My channels', h('div.set', null, label(x.areaText(), `${(counts.shown || 0).toLocaleString()} of ${(counts.live || 0).toLocaleString()} channels listed. Choose a cable lineup, US only, or everything, and set your city.`), h('button.btn', { disabled: !counts.live, onclick: x.areaSheet }, 'Change')),
       toggle('guideBackup', 'Fill gaps in the TV guide', 'When your provider’s guide is missing US channels, get their listings from epgshare01, a free public guide. With a city chosen, local stations are about 60 MB, once a day. Nothing about you or your playlist is sent.'))];
   }
@@ -148,7 +148,19 @@ const makeSettings = (x) => {
         h('div.linkcode', null, h('img', { src: qr, alt: 'QR code for the backup page' }), h('div', null, h('b.addr', null, url.slice(7, url.lastIndexOf('/') + 1), h('wbr'), url.slice(url.lastIndexOf('/') + 1)), h('small', null, 'Scan with a phone’s camera, or type this address into a web browser. Keep this window open until you’re done.'))),
         h('button.btn', { onclick: () => x.sheet.close() }, 'Done')));
   }
-  if (TV) api.on('share', (m) => { if (m.restored) restored(m.restored); else if (m.over) x.sheet.close(); });
+  // Setting up from a phone: paste a playlist and add-on links there instead of typing them with a remote.
+  async function phoneSetup() {
+    let r;
+    try { r = await call('share:start', { setup: true }); } catch (e) { x.openSheet(h('h2', null, 'Set up from your phone'), h('p', null, e.message), h('button.btn', { onclick: () => x.sheet.close() }, 'Close')); return; }
+    const say = h('p.say', { role: 'status' });
+    let got = false;
+    x.sheet.addEventListener('close', () => { api.call('share:stop'); if (got) location.reload(); }, { once: true });
+    x.openSheet(h('h2', null, 'Set up from your phone'), h('div.import', null, h('p.dim', null, 'On a phone or computer on the same Wi-Fi as this TV, open this page. Paste your playlist link or server login, and any add-on links, then send them here.'),
+        h('div.linkcode', null, h('img', { src: r.qr, alt: 'QR code for the setup page' }), h('div', null, h('b.addr', null, r.url.slice(7, r.url.lastIndexOf('/') + 1), h('wbr'), r.url.slice(r.url.lastIndexOf('/') + 1)), h('small', null, 'Scan with a phone’s camera, or type this address into a web browser.'))),
+        say, h('button.btn.primary', { onclick: () => x.sheet.close() }, 'Done')));
+    phoneSetup.said = (m) => { got = true; say.textContent = `Added ${[m.playlists && 'your playlist', m.addons && many(m.addons, 'add-on')].filter(Boolean).join(' and ')}. Send more, or press Done to start.`; };
+  }
+  if (TV) api.on('share', (m) => { if (m.setup) phoneSetup.said?.(m.setup); else if (m.restored) restored(m.restored); else if (m.over) x.sheet.close(); });
 
   function keys() {
     const line = (name, ...ks) => h('div.set', null, label(name), h('div.keys', null, ks.map((k) => (k === 'or' || k === '+' ? h('span', null, k) : h('kbd', null, k)))));
@@ -205,5 +217,5 @@ const makeSettings = (x) => {
     // Redrawing would wipe a link that's being typed, or close a menu that's open.
     x.setRefresh(() => { if (!document.getElementById('sheet').open && !view.querySelector('.addform textarea')?.value && !body.contains(document.activeElement)) draw(); });
   }
-  return { page, save };
+  return { page, save, phoneSetup };
 };

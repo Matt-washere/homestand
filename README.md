@@ -4,9 +4,9 @@
 
 # Homestand
 
-**Live TV, sports, movies and shows in one Windows app.** Bring your own M3U playlist, your own add-ons, or both.
+**Live TV, sports, movies and shows in one app, for Windows and Android TV.** Bring your own M3U playlist, your own add-ons, or both.
 
-[**Download for Windows**](https://github.com/Matt-washere/homestand/releases/latest) · [How to use it](#how-to-use-it) · [FAQ](#faq)
+[**Download for Windows**](https://github.com/Matt-washere/homestand/releases/latest) · [**Android TV**](#on-a-tv-android-tv) · [How to use it](#how-to-use-it) · [FAQ](#faq)
 
 <img src="docs/home.jpg" alt="Homestand's home screen with a featured film and a Continue watching row">
 
@@ -53,6 +53,34 @@ Also included:
 3. Homestand opens by itself, and there's a shortcut on your desktop.
 
 You need 64-bit Windows 10 or 11. Nothing else has to be installed.
+
+## On a TV (Android TV)
+
+> [!NOTE]
+> The TV version has only been tested on the **NVIDIA Shield TV** so far. Other Android TV boxes running Android 7.1 or newer may work, but haven't been tried. Google TV streamers and Fire TV are untested.
+
+The same app, made for a remote: a guide with the channel playing in the corner, a full-screen info bar with your recent channels, a menu on a long press of OK for favorites and hiding channels, and a player for movies and shows with subtitles, audio tracks, speed and picture fit.
+
+| | |
+|---|---|
+| <img src="docs/tv-guide.jpg" alt="The TV guide on a TV, with a channel playing in the corner"> **Live TV.** Pick a group, scroll the channels, and press OK for full screen. | <img src="docs/tv-movies.jpg" alt="Movies and TV on a TV, with a featured film and a row of posters"> **Movies & TV.** A featured title up top that changes by itself, and your add-ons' catalogs below. |
+| <img src="docs/tv-sources.jpg" alt="A film's page on a TV with its sources"> **Sources.** The one you used last comes first, marked "Last used". | <img src="docs/tv-setup.jpg" alt="The Set up from your phone window with a QR code"> **Set up from your phone.** No typing long links with the remote. |
+
+### Install it
+
+1. On the Shield, install **Downloader** from the Google Play Store.
+2. Go to **Settings → Device Preferences → Security & restrictions → Unknown sources** and turn on **Downloader**.
+3. Open Downloader and enter this address:
+   `https://github.com/Matt-washere/homestand/releases/latest/download/Homestand-Shield.apk`
+4. Choose **Install**. Homestand appears in your apps.
+
+To update, do the same with a newer release. Your channels, Library and settings stay.
+
+### Set it up
+
+The first time it opens, choose **Set up from your phone**. Scan the QR code with a phone on the same Wi-Fi, or type the address shown into any browser. Paste your playlist link or server login and any add-on links, then press **Send to TV**. The page only works while that window is open on the TV, and only with the code it shows.
+
+You can also type everything in with the remote, and add or change playlists and add-ons later in **Settings**. Choosing add-ons this way also installs Cinemeta and OpenSubtitles, as it does on Windows.
 
 ## How to use it
 
@@ -124,11 +152,11 @@ Try another channel first. If only one fails, it's probably offline. If they all
 No. There are no accounts. You can move everything with a backup file under **Settings → Profile and backup**.
 
 **Does it work on Mac, Linux or phones?**
-No, only Windows.
+No. It runs on Windows and Android TV, and the Android TV version has only been tested on the NVIDIA Shield so far.
 
 ## Privacy
 
-Your playlist and watch history stay on your PC in `%APPDATA%\Homestand`. Xtream logins, playlist links and add-on links in your settings are encrypted for your Windows account. The cached channel list isn't encrypted and can contain your provider's links, so don't share that folder.
+Your playlist and watch history stay on your PC in `%APPDATA%\Homestand`, or on the TV in the app's own storage. On the TV, logins and links aren't encrypted, but other apps can't read them. Xtream logins, playlist links and add-on links in your settings are encrypted for your Windows account. The cached channel list isn't encrypted and can contain your provider's links, so don't share that folder.
 
 **Settings → Profile and backup** saves your Library, history, likes and settings to one file, by hand or automatically each day, and restores it on another computer. Backups can include your playlist logins and add-on links, which aren't encrypted in the file, so keep it private or leave them out.
 
