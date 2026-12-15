@@ -30,16 +30,22 @@ const makeSettings = (x) => {
     return [
       card('Display', choose('zoom', 'Interface size', TV ? 'Makes everything on screen bigger or smaller.' : 'Ctrl and + or − also works.', [[0.8, '80%'], [0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%'], ...(TV ? [] : [[1.75, '175%']])]),
         toggle('blurNew', 'Blur unwatched episode pictures', 'Avoids spoilers.')),
-      card('Home', part('vod', 'Movies and shows', 'Automatic puts what you watch most first, and drops sections you never use.'), part('live', 'Channels'), part('sports', 'Games')),
+      !TV && card('Home', part('vod', 'Movies and shows', 'Automatic puts what you watch most first, and drops sections you never use.'), part('live', 'Channels'), part('sports', 'Games')),
       card('Sidebar', x.navOrder().map((id, i, all) => {
         const move = (d) => { const n = [...all]; n.splice(i, 1); n.splice(i + d, 0, id); x.saveNav(n).then(() => draw()); };
         const hidden = s.navHidden.includes(id);
-        return h('div.set.navset', null, label(x.LABEL[id], x.CHILD[id] && `Includes ${x.LABEL[x.CHILD[id]]}`), h('div.grow'),
+        const kid = x.KIDS[id];
+        // A button can sit under another one and move with it, or be separate.
+        const split = kid && h('button.btn.small', { onclick: () => {
+          const out = x.loose().includes(kid);
+          save({ navLoose: out ? x.loose().filter((q) => q !== kid) : [...x.loose(), kid], ...(out ? { navHidden: s.navHidden.filter((q) => q !== kid) } : {}) }).then(() => draw());
+        } }, x.child(id) ? `Separate ${x.LABEL[kid]}` : `Put ${x.LABEL[kid]} back under it`);
+        return h('div.set.navset', null, label(x.LABEL[id], x.child(id) && `Includes ${x.LABEL[kid]}`), h('div.grow'), split,
           h('button.arrow', { disabled: i === 0, 'aria-label': `Move ${x.LABEL[id]} up`, onclick: () => move(-1) }, icon('up', 16)),
           h('button.arrow', { disabled: i === all.length - 1, 'aria-label': `Move ${x.LABEL[id]} down`, onclick: () => move(1) }, icon('down', 16)),
           h('input', { type: 'checkbox', checked: !hidden, 'aria-label': `Show ${x.LABEL[id]}`, onchange: () => save({ navHidden: hidden ? s.navHidden.filter((q) => q !== id) : [...s.navHidden, id] }).then(() => draw()) }));
       }))
-    ];
+    ].filter(Boolean);
   }
   function content() {
     const { mode, addons, bring } = Addons.settingsParts(() => draw());

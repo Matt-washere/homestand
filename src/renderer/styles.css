@@ -773,3 +773,13 @@ kbd { min-width: 34px; padding: 7px 11px; border-radius: 8px; background: #fffff
 .page { margin-left: calc(-1 * var(--nav)); padding-left: calc(var(--nav) + 24px); }
 .onboard .vscroll { margin-left: calc(-1 * var(--nav)); padding-left: var(--nav); }
 .page .strip, .board .strip { margin-left: calc(-24px - var(--nav)); padding-left: calc(var(--nav) + 24px); -webkit-mask: linear-gradient(90deg, #0000 calc(var(--nav) * .4), #000 calc(var(--nav) + 8px)); mask: linear-gradient(90deg, #0000 calc(var(--nav) * .4), #000 calc(var(--nav) + 8px)); }
+
+/* ---- the city list in "My channels" ---- */
+.citylist { max-height: 220px; overflow-y: auto; margin: 8px 0 6px; padding: 4px; border-radius: 12px; background: #ffffff0a; }
+.cityopt { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: 100%; padding: 9px 12px; border-radius: 8px; text-align: left; color: var(--text); }
+.field .cityopt span { display: inline; margin: 0; font-size: 14px; font-weight: 500; }
+.cityopt small { color: var(--dim); font-size: 12px; }
+.cityopt:hover { background: #ffffff14; }
+.cityopt.on { background: #2f6fe8; color: #fff; }
+.cityopt.on small { color: #ffffffb3; }
+.citylist .dim { padding: 10px 12px; margin: 0; }

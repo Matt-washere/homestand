@@ -156,6 +156,7 @@ const makeAddons = (x) => {
     const f = { view: 'board', key: '', genre: '', ...last.addons };
     if (section && typeof section === 'object') Object.assign(f, { key: '', genre: '' }, { view: section.type || section.kind, key: section.key || '', genre: section.genre || '' });
     else if (typeof section === 'string') Object.assign(f, { view: section, key: '', genre: '' });
+    if (f.view === 'find') f.view = 'board';
     const body = h('div.vscroll');
     const seg = h('div.seg', { role: 'group', 'aria-label': 'Show' });
     const bar = h('div.filters');
@@ -165,7 +166,7 @@ const makeAddons = (x) => {
 
     const tabs = () => {
       const types = [...new Map(cats.filter((c) => c.browse).sort((a, b) => a.rank - b.rank).map((c) => [c.type, c.typeName]))];
-      seg.replaceChildren(...[['board', 'Browse'], ...types].map(([k, t]) => h('button' + (f.view === k ? '.on' : ''), { 'aria-pressed': String(f.view === k), onclick: () => { Object.assign(f, { view: k, key: '', genre: '' }); show(); } }, t)));
+      seg.replaceChildren(...[['board', 'Browse'], ...types, ...(window.HomestandTV ? [['find', 'Search']] : [])].map(([k, t]) => h('button' + (f.view === k ? '.on' : ''), { 'aria-pressed': String(f.view === k), onclick: () => { Object.assign(f, { view: k, key: '', genre: '' }); show(); } }, t)));
     };
     const board = async () => {
       const cont = h('div');
@@ -175,7 +176,7 @@ const makeAddons = (x) => {
       body.replaceChildren(h('div.board', null, top, cont, slots));
       const history = async () => {
         const lib = await call('library');
-        if (!gone()) cont.replaceChildren(x.row('Continue watching', lib.next.map((p) => x.contCard(p, history)), () => go('mylist')) || '');
+        if (!gone()) cont.replaceChildren(x.row('Continue watching', lib.next.map((p) => x.contCard(p, history))) || '');
       };
       x.setRefresh(history);
       history();
@@ -205,7 +206,7 @@ const makeAddons = (x) => {
         g?.destroy();
         body.scrollTop = 0;
         const now = c;
-        g = new VirtualGrid(body, { ...(window.HomestandTV ? { minW: 156, height: 4 } : { minW: 206, height: 58 }), aspect: 1.5, gap: 26, render: x.posterCard, empty: 'Nothing in this catalog.', fetch: (offset, limit) => browse(now, { genre: f.genre, offset, limit }) });
+        g = new VirtualGrid(body, { ...(window.HomestandTV ? { minW: 140, height: 4 } : { minW: 206, height: 58 }), aspect: 1.5, gap: 26, render: x.posterCard, empty: 'Nothing in this catalog.', fetch: (offset, limit) => browse(now, { genre: f.genre, offset, limit }) });
       };
       x.setRefresh(() => {});
       draw();
@@ -216,13 +217,14 @@ const makeAddons = (x) => {
       tabs();
       const isBoard = f.view === 'board';
       bar.hidden = isBoard;
+      if (f.view === 'find') { x.setRefresh(() => {}); body.parentElement.classList.remove('onboard'); x.finder(bar, body); return; }
       body.parentElement.classList.toggle('onboard', isBoard);
       remember('addons', f);
       body.scrollTop = 0;
       if (isBoard) board(); else { body.replaceChildren(); discover(); }
     };
     view.replaceChildren(h('div.pane.gpane', null,
-      h('header.bar1', null, h('h1', null, 'Movies & TV'), seg, h('div.grow'), h('button.btn', { onclick: () => go('mylist') }, icon('lib', 16), 'Library')), bar, body));
+      h('header.bar1', null, h('h1', null, 'Movies & TV'), seg, h('div.grow'), !window.HomestandTV && h('button.btn', { onclick: () => go('mylist') }, icon('lib', 16), 'Library')), bar, body));
     x.onLeave(() => g?.destroy());
     call('vod:catalogs').then((r) => { if (!gone()) { cats = r; show(); } });
   }

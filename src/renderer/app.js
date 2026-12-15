@@ -1,11 +1,15 @@
 'use strict';
 const App = (() => {
   const $ = (id) => document.getElementById(id);
+  const TV = !!window.HomestandTV;
   const view = $('view');
   const sheet = $('sheet');
-  const LABEL = { home: 'Home', sports: 'Sports', guide: 'TV Guide', live: 'Channels', vod: 'Movies & TV', mylist: 'Library', search: 'Search', settings: 'Settings' };
-  const CHILD = { guide: 'live', vod: 'mylist' }; // shown indented under their parent, and move with it
-  const MOVABLE = ['home', 'sports', 'guide', 'vod', 'search'];
+  const LABEL = { home: 'Home', sports: 'Sports', guide: TV ? 'Live TV' : 'TV Guide', live: 'Channels', vod: 'Movies & TV', mylist: 'Library', search: 'Search', settings: 'Settings' };
+  const KIDS = TV ? { vod: 'mylist' } : { guide: 'live', vod: 'mylist' }; // shown indented under their parent, and move with it, unless separated in Settings
+  const MOVABLE = TV ? ['guide', 'vod', 'sports'] : ['home', 'sports', 'guide', 'vod', 'search'];
+  const loose = () => (S.settings.navLoose || []).filter((x) => Object.values(KIDS).includes(x));
+  const child = (id) => (KIDS[id] && !loose().includes(KIDS[id]) ? KIDS[id] : null);
+  const parentOf = (c) => Object.keys(KIDS).find((p) => KIDS[p] === c);
   const NAV_ICON = { settings: 'cog', vod: 'movies', mylist: 'lib' };
   let S = { settings: { sources: [], leagues: [], nav: MOVABLE, navHidden: [] }, status: {}, counts: {}, leagues: [], ffmpeg: true };
   let page = 'home';
@@ -17,7 +21,13 @@ const App = (() => {
 
   // ---- navigation ----
   // Saved order, plus anything the saved order doesn't know about yet.
-  const navOrder = () => [...S.settings.nav.filter((x) => MOVABLE.includes(x)), ...MOVABLE.filter((x) => !S.settings.nav.includes(x))];
+  // Saved order, plus anything it doesn't know about yet. A button just separated from its parent goes right below it.
+  const navOrder = () => {
+    const all = [...MOVABLE, ...loose()];
+    const out = S.settings.nav.filter((x) => all.includes(x));
+    for (const x of all) if (!out.includes(x)) { const p = out.indexOf(parentOf(x)); if (p >= 0) out.splice(p + 1, 0, x); else out.push(x); }
+    return out;
+  };
   const saveNav = async (nav) => { S.settings.nav = nav; drawNav(); await call('settings:save', { nav }); };
   let dragged = null;
   function drawNav() {
@@ -39,12 +49,13 @@ const App = (() => {
           const shown = [...list.children].map((x) => x.dataset.id);
           saveNav([...shown, ...navOrder().filter((x) => !shown.includes(x))]);
         }
-      }, b(id), CHILD[id] && b(CHILD[id], '.sub'));
+      }, b(id), child(id) && b(child(id), '.sub'));
       return g;
     }));
     $('nav').replaceChildren(h('div.brand', null, h('img', { src: 'logo.png', alt: '' }), h('span', null, 'Homestand')), list, b('settings'), h('div.grow.dragwin'), h('div.navstatus', null, S.status.text || ''));
   }
   function go(id, arg) {
+    if (TV && ['home', 'live', 'search'].includes(id)) id = 'guide'; // the TV opens on the guide, and has no such pages
     for (const f of cleanup) f();
     cleanup = [];
     refreshPage = null;
@@ -91,7 +102,6 @@ const App = (() => {
     }, icon('star', 18));
     return b;
   }
-  const TV = !!window.HomestandTV;
   // The TV shows whatever is highlighted in large at the top, so each card says what it is.
   const about = (el, what) => { el.about = what; return el; };
   function channelCard(c, cat) {
@@ -122,6 +132,7 @@ const App = (() => {
 
   // Channels opened from a game or the Sports page count as watching sports, for Home's benefit.
   function playLive(c, cat, docked) {
+    if (TV) remember('chan', c.id);
     Player.play({ kind: 'live', id: c.id }, { use: page === 'sports' || gameOpen ? 'sports' : 'live', docked, title: c.name, sub: prog(c)?.t || '', logo: c.logo, cat, fav: c.fav, prog: () => prog(c) });
   }
   // pick: the source chosen from an add-on. Left out, the last choice for that title is matched again.
@@ -166,7 +177,8 @@ const App = (() => {
   const peeked = new Map();
   const peek = (it) => { if (!peeked.has(it.id)) peeked.set(it.id, api.call('peek', { kind: it.kind, id: it.id }).catch(() => { peeked.delete(it.id); return it; })); return peeked.get(it.id); };
   function hero(items) {
-    if (!items.length || TV) return null;
+    if (TV) { window.TV?.hero(items); return null; } // the TV's top card shows them
+    if (!items.length) return null;
     let at = 0;
     let turn = 0;
     let paused = false;
@@ -244,7 +256,7 @@ const App = (() => {
           row(d.votes ? 'Popular TV shows' : 'TV shows', d.series.map(posterCard1), () => go('vod', 'series'))])
       ] };
       showGames = d.order.includes('sports');
-      const rows = [row('Continue watching', d.cont.map((p) => contCard(p, draw)), () => go('mylist')), ...d.order.flatMap((k) => groups[k])].filter(Boolean);
+      const rows = [row('Continue watching', d.cont.map((p) => contCard(p, draw))), ...d.order.flatMap((k) => groups[k])].filter(Boolean);
       if (!rows.length) rows.push(h('div.empty', null, 'Watch something and it shows up here.'));
       const top = view.querySelector('.home')?.scrollTop || 0;
       banner = banner || hero(d.votes && vodOn ? mix(d.movies, d.series, 0, 7) : []);
@@ -310,6 +322,7 @@ const App = (() => {
   function vod(section) {
     if (Addons.on()) { Addons.page(section); return; }
     const f = { kind: 'board', genre: '', year: '', min: '', cat: '', sort: '', ...last.vod };
+    if (f.kind === 'find') f.kind = 'board';
     if (section) Object.assign(f, { genre: '', year: '', min: '', cat: '' }, typeof section === 'string' ? { kind: section } : section);
     const NAME = { vod: 'titles', movie: 'movies', series: 'shows' };
     const body = h('div.vscroll');
@@ -326,17 +339,17 @@ const App = (() => {
       body.scrollTop = 0;
       const sort = f.sort || (facets.votes ? 'hot' : '');
       g = new VirtualGrid(body, {
-        ...(TV ? { minW: 156, height: 4 } : { minW: 206, height: 58 }), aspect: 1.5, gap: 26, render: f.kind === 'vod' ? tagged : posterCard1, empty: `No ${NAME[f.kind]} match these filters.`,
+        ...(TV ? { minW: 140, height: 4 } : { minW: 206, height: 58 }), aspect: 1.5, gap: 26, render: f.kind === 'vod' ? tagged : posterCard1, empty: `No ${NAME[f.kind]} match these filters.`,
         fetch: async (offset, limit) => { const r = await api.call('list', { ...f, sort, q, offset, limit }); count.textContent = `${r.total.toLocaleString()} ${NAME[f.kind]}`; return r; }
       });
     };
     const menu = (key, label, groups) => h('select' + (f[key] && key !== 'sort' ? '.set1' : ''), { 'aria-label': label, onchange: (e) => { f[key] = e.target.value; draw(); show(); } },
       groups.map(([name, opts]) => { const o = opts.map(([v, t]) => h('option', { value: v, selected: v === f[key] }, t)); return name ? h('optgroup', { label: name }, o) : o; }));
     const draw = () => {
-      seg.replaceChildren(...[['board', 'Browse'], ['movie', 'Movies'], ['series', 'TV Shows'], ['vod', 'Both']].map(([k, t]) => h('button' + (f.kind === k ? '.on' : ''), { 'aria-pressed': String(f.kind === k), onclick: () => { f.kind = k; load(); } }, t)));
-      title.hidden = bar.hidden = f.kind === 'board';
+      seg.replaceChildren(...[['board', 'Browse'], ['movie', 'Movies'], ['series', 'TV Shows'], ['vod', 'Both'], ...(TV ? [['find', 'Search']] : [])].map(([k, t]) => h('button' + (f.kind === k ? '.on' : ''), { 'aria-pressed': String(f.kind === k), onclick: () => { f.kind = k; load(); } }, t)));
+      title.hidden = bar.hidden = f.kind === 'board' || f.kind === 'find';
       body.parentElement?.classList.toggle('onboard', f.kind === 'board');
-      if (f.kind === 'board') return;
+      if (f.kind === 'board' || f.kind === 'find') return;
       const n = (x) => `${x.name} (${x.count.toLocaleString()})`;
       const decades = [...new Set(facets.years.map((y) => Math.floor(y.name / 10) * 10))];
       const sorts = [facets.votes && ['hot', 'Popular now'], facets.votes && ['pop', 'Most popular ever'], facets.added && ['new', 'Recently added'], ['year', 'Newest release'], facets.rated && ['top', 'Highest rated'], ['az', 'A to Z'], ['list', 'Playlist order']].filter(Boolean);
@@ -369,11 +382,12 @@ const App = (() => {
       if (page !== 'vod' || f.kind !== 'board') return;
       const top = body.scrollTop;
       banner = banner || (hot === 'hot' ? hero(mix(lists[0].items, lists[1].items, 4, 7)) : null);
-      body.replaceChildren(h('div.board', null, banner, row('Continue watching', lib.next.map((p) => contCard(p, board)), () => go('mylist')),
+      body.replaceChildren(h('div.board', null, banner, row('Continue watching', lib.next.map((p) => contCard(p, board))),
         plan.map(([t, x], i) => row(t, lists[i].items.map(posterCard1), () => { Object.assign(f, { genre: '', year: '', min: '', cat: '', sort: '' }, x); load(); }))));
       body.scrollTop = top;
     };
     const load = async (keep) => {
+      if (f.kind === 'find') { if (keep) return; g?.destroy(); g = null; count.textContent = ''; draw(); body.parentElement.classList.remove('onboard'); bar.hidden = false; finder(bar, body); return; }
       if (f.kind === 'board') { remember('vod', f); draw(); await board(); return; }
       facets = await call('facets', f.kind);
       if (!facets.genres.some((x) => x.name === f.genre)) f.genre = '';
@@ -387,10 +401,34 @@ const App = (() => {
     view.replaceChildren(h('div.pane.gpane', null,
       h('header.bar1', null, h('h1', null, 'Movies & TV'), seg, count, h('div.grow'),
         title,
-        h('button.btn', { onclick: () => go('mylist') }, icon('lib', 16), 'Library')), bar, body));
+        !TV && h('button.btn', { onclick: () => go('mylist') }, icon('lib', 16), 'Library')), bar, body));
     cleanup.push(() => g?.destroy());
     load();
     refreshPage = () => load(true);
+  }
+
+  // The TV's search for movies, shows and anime, inside Movies & TV.
+  let lastFind = '';
+  function finder(bar, body) {
+    const out = h('div.results');
+    let my = 0;
+    const run = async () => {
+      const q = lastFind = box.value.trim();
+      const turn = ++my;
+      if (q.length < 2) { out.replaceChildren(h('div.empty', null, 'Search movies, shows and anime.')); return; }
+      out.replaceChildren(h('div.spin.inline'));
+      const r = await api.call(Addons.on() ? 'vod:search' : 'search', q).catch((e) => ({ movie: [], series: [], errors: [e.message] }));
+      if (turn !== my || !out.isConnected) return;
+      const plain = (l) => l.filter((i) => !i.anime).map(posterCard1);
+      const rows = [row('Movies', plain(r.movie)), row('TV shows', plain(r.series)), row('Anime', [...r.series, ...r.movie].filter((i) => i.anime).map(posterCard1))].filter(Boolean);
+      out.replaceChildren(...(rows.length ? rows : [h('div.empty', null, r.errors?.length ? `Nothing found. ${r.errors[0]}` : `Nothing matches “${q}”.`)]));
+    };
+    const box = h('input.vfind', { type: 'text', placeholder: 'Search movies, shows and anime', 'aria-label': 'Search movies, shows and anime', spellcheck: 'false', oninput: debounce(run, 400) });
+    box.value = lastFind;
+    bar.replaceChildren(box);
+    body.replaceChildren(h('div.board', null, out));
+    run();
+    window.TV?.type(box);
   }
 
   // ---- library ----
@@ -404,14 +442,15 @@ const App = (() => {
       const grid = h('div.pgrid');
       const paint = () => {
         chips.replaceChildren(...[['', 'All'], ['series', 'TV shows'], ['movie', 'Movies'], (d.fav.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked']].filter(Boolean).map(([k, t]) => h('button.chip' + (only === k ? '.on' : ''), { onclick: () => { only = k; remember('mylist', k); paint(); } }, t)));
-        const list = only === 'liked' ? [...d.liked] : d.fav.filter((x) => !only || (only === 'anime' ? x.anime : x.kind === only && !x.anime));
+        const list = only === 'liked' ? d.liked.filter((x) => !TV || d.fav.some((y) => y.id === x.id)) : d.fav.filter((x) => !only || (only === 'anime' ? x.anime : x.kind === only && !x.anime));
         // Shows with new episodes float to the top.
         list.sort((a, b) => (b.fresh || 0) - (a.fresh || 0));
         grid.replaceChildren(...(list.length ? list.map(tagged) : [h('div.empty', null, only === 'liked' ? 'Titles you like or love show up here.' : 'Add a movie or show to your Library and it stays here, with the episode you’re on.')]));
       };
       paint();
-      view.replaceChildren(h('div.page', null, h('header.bar1', null, h('h1', null, 'Library'), h('div.grow'), h('button.btn', { onclick: () => go('vod') }, 'Browse movies & TV')),
-        row('Continue watching', d.next.map((p) => contCard(p, draw))), h('header.bar1', null, h('h2', null, 'Saved'), chips), grid));
+      if (TV) view.replaceChildren(h('div.page.lib', null, h('header.bar1', null, h('h1', null, 'Library'), chips), grid));
+      else view.replaceChildren(h('div.page', null, h('header.bar1', null, h('h1', null, 'Library'), h('div.grow'), h('button.btn', { onclick: () => go('vod') }, 'Browse movies & TV')),
+        h('header.bar1', null, h('h2', null, 'Saved'), chips), grid)); // what's being watched is on Home and in Movies & TV
       view.firstChild.scrollTop = top;
     };
     refreshPage = draw;
@@ -420,6 +459,7 @@ const App = (() => {
 
   // ---- guide ----
   const HALF = 1800e3;
+  let guideTo = null; // on the TV: puts the guide's highlight on the channel that's playing
   // ---- which channels to list ----
   const areaText = () => { const a = S.settings.area || {}; return a.show === 'cable' ? (a.place ? `${a.place} cable` : 'US cable') : a.show === 'us' ? (a.place ? `US + ${a.place}` : 'US channels') : 'All channels'; };
   const areaButton = () => h('button.btn', { title: 'Choose which channels to list', onclick: areaSheet }, icon('pin', 16), areaText());
@@ -427,12 +467,19 @@ const App = (() => {
     const cur = { show: 'all', place: '', ...S.settings.area };
     const list = await call('places');
     const opt = (v, label, hint) => h('label.pickrow', null, h('input', { type: 'radio', name: 'show', value: v, checked: cur.show === v, onchange: () => { cur.show = v; city.hidden = v === 'all'; } }), h('div', null, h('b', null, label), h('small', null, hint)));
-    const names = h('datalist', { id: 'cities' }, list.map((p) => h('option', { value: p.name })));
-    const input = h('input', { type: 'text', value: cur.place, placeholder: 'Houston TX', spellcheck: 'false', autocomplete: 'off' });
-    input.setAttribute('list', 'cities');
-    const city = h('label.field', null, h('span', null, 'Your city, for local stations'), input, names, h('small', null, 'Start typing and pick from the list. Leave it empty to hide local stations.'));
+    // Every city with local stations, in a list that scrolls. Typing narrows it down.
+    const names = h('div.citylist', { role: 'listbox', 'aria-label': 'Cities' });
+    const paintCities = () => {
+      const q = input.value.trim().toLowerCase().replace(/,/g, '');
+      const hits = list.filter((p) => !q || p.name.toLowerCase().includes(q) || p.name.toLowerCase() === cur.place.toLowerCase());
+      names.replaceChildren(...(hits.length ? hits.map((p) => h('button.cityopt' + (p.name === input.value ? '.on' : ''), { type: 'button', role: 'option', onclick: () => { input.value = p.name; bad.textContent = ''; paintCities(); } }, h('span', null, p.name), h('small', null, `${p.count} station${p.count === 1 ? '' : 's'}`))) : [h('p.dim', null, 'No city by that name has local stations in your playlist.')]));
+    };
+    const input = h('input', { type: 'text', value: cur.place, placeholder: 'Houston TX', spellcheck: 'false', autocomplete: 'off', oninput: paintCities });
+    const city = h('div.field', null, h('span', null, 'Your city, for local stations'), input, names, h('small', null, 'Pick from the list, or type to narrow it down. Leave it empty to hide local stations.'));
     city.hidden = cur.show === 'all';
     const bad = h('p.bad', { role: 'alert' });
+    paintCities();
+    requestAnimationFrame(() => names.querySelector('.on')?.scrollIntoView({ block: 'center' }));
     openSheet(h('h2', null, 'My channels'), h('p.dim', null, 'This changes the guide, channel list and search. Sports still checks every channel for games.'),
       opt('cable', 'Cable lineup', 'One copy of each network in a typical US cable package, plus your local stations.'),
       opt('us', 'All US channels', 'Everything from the US, plus your local stations.'),
@@ -451,8 +498,8 @@ const App = (() => {
 
   // ---- guide: picture and details on top, channels down the side, time across ----
   function guide() {
-    const SPAN = (TV ? 4 : 3) * 3600e3;
-    const ROW = TV ? Math.round(innerHeight * 0.061) : 62; // on a TV the grid is sized by the screen
+    const SPAN = 3 * 3600e3;
+    const ROW = TV ? Math.round(innerHeight * 0.074) : 62; // on a TV the grid is sized by the screen
     const floor = (t) => Math.floor(t / HALF) * HALF;
     let from = floor(Date.now());
     let cat = last.guide ?? '';
@@ -465,16 +512,25 @@ const App = (() => {
     const info = h('div.ginfo');
     const screen = h('div.gscreen', null, icon('live', 34), h('span', null, 'Pick a channel to watch it here'));
     const pos = (t) => (t - from) / SPAN * 100;
+    const FIND = '@find:'; // the TV's search is a group whose channels depend on what's typed
+    const finding = () => cat.startsWith(FIND);
+    const box = TV && h('input.gfind', { type: 'text', hidden: true, placeholder: 'Search channels, or what’s on now', 'aria-label': 'Search channels, or what’s on now', spellcheck: 'false', oninput: debounce(() => { if (finding()) { cat = FIND + box.value.trim(); make(); } }, 250) });
 
     const describe = (c, p) => {
       const on = p && p.s <= Date.now() && p.e > Date.now();
-      info.replaceChildren(h('p.gwhere', null, art(c.logo, c.name.slice(0, 4), 'glogo'), h('span', null, [c.num || '', c.name].filter(Boolean).join('  '))),
+      if (TV) { info.classList.remove('fade'); void info.offsetWidth; info.classList.add('fade'); }
+      info.replaceChildren(h('p.gwhere', null, art(c.logo, c.name.slice(0, 4), 'glogo'), h('span', null, [c.num || '', c.name].filter(Boolean).join('  ')), TV && c.fav && icon('star', 18)),
         h('h1', null, p ? p.t : c.name),
         p ? h('p.gwhen', null, `${clock(p.s)} – ${clock(p.e)}`, h('span', null, `${Math.round((p.e - p.s) / 60000)} min`), on && h('div.pbar', null, h('i', { style: `width:${pct(p)}` })), on && h('span', null, `${Math.max(1, Math.round((p.e - Date.now()) / 60000))} min left`)) : h('p.gwhen', null, 'No guide info for this channel'),
         h('p.gdesc', null, (p && p.d) || ''));
     };
     // First press tunes the preview; pressing the channel you're on goes full screen.
-    const tune = (c) => { if (Player.active()?.ref.id === c.id) { Player.full(); return; } playLive(c, cat || undefined, true); mark(); };
+    const tune = (c) => {
+      if (TV && window.Live.guideOver()) { if (Player.active()?.ref.id !== c.id) playLive(c, cat || undefined); window.Live.closeGuide(); mark(); return; }
+      if (Player.active()?.ref.id === c.id) { Player.full(); return; }
+      playLive(c, cat || undefined, true);
+      mark();
+    };
     // Start on what's on now, so arrow keys work straight away, but never steal focus from something in use.
     const settle = async () => {
       for (let n = 0; n < 20 && page === 'guide'; n++) {
@@ -486,7 +542,7 @@ const App = (() => {
       }
     };
     // Choosing a group on the TV puts its panel away and carries on in the grid.
-    const intoGrid = async () => { for (let n = 0; n < 100 && page === 'guide' && cats.contains(document.activeElement) && !focusRow(0, Date.now()); n++) await new Promise((ok) => setTimeout(ok, 50)); };
+    const intoGrid = async () => { const start = make.n; for (let n = 0; n < 100 && g.total == null && make.n === start; n++) await new Promise((ok) => setTimeout(ok, 30)); for (let n = 0; n < 100 && page === 'guide' && cats.contains(document.activeElement) && !focusRow(0, Date.now()); n++) await new Promise((ok) => setTimeout(ok, 50)); };
     const mark = () => { const id = Player.active()?.ref.id; for (const r of body.querySelectorAll('.grow1')) r.classList.toggle('tuned', r.dataset.id === id); };
 
     const paintHead = () => {
@@ -504,27 +560,46 @@ const App = (() => {
         const a = Math.max(p.s, from);
         const b = Math.min(p.e, from + SPAN);
         const on = p.s <= Date.now() && p.e > Date.now();
-        return h('button.gp' + (on ? '.on' : '') + (p.e <= Date.now() ? '.past' : ''), {
+        const b1 = h('button.gp' + (on ? '.on' : '') + (p.e <= Date.now() ? '.past' : ''), {
           style: `left:${pos(a)}%;width:calc(${(b - a) / SPAN * 100}% - 4px)`, 'data-s': String(p.s), 'data-e': String(p.e), 'aria-label': `${p.t}, ${clock(p.s)} to ${clock(p.e)}, ${c.name}`,
           onfocus: see(p), onmouseenter: see(p), onclick: () => (p.s > Date.now() ? programme(c, p) : tune(c))
         }, h('b', null, p.t));
+        b1.prog = p;
+        return b1;
       });
       const now = c.progs.find((p) => p.s <= Date.now() && p.e > Date.now());
-      return h('div.grow1' + (Player.active()?.ref.id === c.id ? '.tuned' : ''), { 'data-id': c.id, 'data-i': String(i) },
+      // On the TV a hole in the listings is something to highlight too, so OK still plays the channel.
+      if (TV && cells.length) {
+        const all = [...cells];
+        let end = from;
+        for (const b of [...all, null]) {
+          const s = b ? Math.max(from, +b.dataset.s) : from + SPAN;
+          if (s - end > 4 * 60e3) {
+            const gap = h('button.gp.none', { style: `left:${pos(end)}%;width:calc(${(s - end) / SPAN * 100}% - 4px)`, 'data-s': String(end), 'data-e': String(s), 'aria-label': `No guide info, ${c.name}`, onfocus: see(null), onclick: () => tune(c) }, 'No info');
+            if (b) cells.splice(cells.indexOf(b), 0, gap); else cells.push(gap);
+          }
+          if (b) end = Math.max(end, +b.dataset.e);
+        }
+      }
+      const el = h('div.grow1' + (Player.active()?.ref.id === c.id ? '.tuned' : ''), { 'data-id': c.id, 'data-i': String(i) },
         h('button.gchan', { onfocus: see(now), onmouseenter: see(now), onclick: () => tune(c), 'aria-label': `Watch ${c.name}` }, h('span.gnum', null, c.num || ''), art(c.logo, c.name.slice(0, 5), 'glogo'), h('span.gname', null, c.name)),
         h('div.gprogs', null, cells.length ? cells : h('button.gp.none', { style: 'left:0;width:calc(100% - 4px)', 'data-s': String(from), 'data-e': String(from + SPAN), onfocus: see(null), onmouseenter: see(null), onclick: () => tune(c) }, 'No guide info')));
+      el.chan = c; // for the TV's menu
+      el.now = now;
+      return el;
     };
-    const make = () => {
+    const make = (row = 0) => {
+      make.n = (make.n || 0) + 1;
       g?.destroy();
-      body.scrollTop = 0;
-      at = { row: 0, t: Date.now() };
+      body.scrollTop = aim = 0;
+      at = { row, t: Date.now() };
       paintHead();
       let first = true;
       g = new VirtualGrid(body, {
-        single: true, height: ROW, gap: 4, render, empty: cat === '★' ? 'Star channels to see them here.' : 'No channels here.',
+        single: true, height: ROW, gap: 4, render, empty: cat === '★' ? (TV ? 'Hold OK on a channel to add it to your favorites.' : 'Star channels to see them here.') : finding() ? (cat === FIND ? 'Press OK on the box above and type a channel or a show.' : 'No channels match.') : 'No channels here.',
         fetch: async (offset, limit) => {
           const x = await api.call('guide', { cat: cat || undefined, offset, limit, from, to: from + SPAN });
-          if (first && x.rows[0]) { first = false; const c = x.rows[0]; describe(c, c.progs.find((p) => p.s <= Date.now() && p.e > Date.now())); }
+          if (first && !row && x.rows[0]) { first = false; const c = x.rows[0]; describe(c, c.progs.find((p) => p.s <= Date.now() && p.e > Date.now())); }
           return { total: x.total, items: x.rows };
         }
       });
@@ -539,6 +614,48 @@ const App = (() => {
       (cells.find((x) => +x.dataset.s <= t && +x.dataset.e > t) || cells.find((x) => +x.dataset.s > t) || cells[cells.length - 1])?.focus({ preventScroll: true });
       return true;
     };
+    // The TV's list glides, and keeps one more row in sight than the one highlighted.
+    let aim = 0; // where it's scrolling to
+    const reach = async (to, t, chan) => {
+      const mine = make.n;
+      const pause = () => new Promise((ok) => setTimeout(ok, 30));
+      for (let n = 0; n < 200 && g.total == null; n++) await pause();
+      if (mine !== make.n || !g.total) return false;
+      to = Math.min(to, g.total - 1);
+      const step = ROW + 4;
+      const tall = body.clientHeight;
+      let top = aim;
+      if ((to - 1) * step < top) top = (to - 1) * step;
+      else if ((to + 2) * step + 4 > top + tall) top = Math.ceil(((to + 2) * step + 4 - tall) / step) * step; // whole rows at the top
+      top = Math.max(0, Math.min(top, Math.ceil((g.total * step + 8 - tall) / step) * step));
+      const near = Math.abs(top - body.scrollTop) < step * 4 && body.querySelector(`.grow1[data-i="${to}"]`);
+      aim = top;
+      if (near) body.scrollTo({ top, behavior: 'smooth' }); else { body.scrollTop = top; g.draw(); }
+      for (let n = 0; n < 200 && mine === make.n; n++) {
+        const r = body.querySelector(`.grow1[data-i="${to}"]`);
+        if (r) { if (chan) r.querySelector('.gchan').focus({ preventScroll: true }); else focusRow(to, t); at.t = t; return true; }
+        await pause(); // that part of the list is still loading
+      }
+      return false;
+    };
+    const paintCats = () => { for (const b of cats.children) b.classList.toggle('on', b.dataset.v === (finding() ? FIND : cat)); if (box) box.hidden = !finding(); };
+    // Highlights a channel: the one playing, else the last one watched. Looks in its own group, then in all of them.
+    const toChannel = async (want) => {
+      if (!last.chan && !Player.active()) remember('chan', (await api.call('tv:recent').catch(() => []))[0]?.id || '');
+      const id = (Player.active()?.ref.kind === 'live' && Player.active().ref.id) || last.chan;
+      const where = (c) => (id ? api.call('tv:where', { cat: c || undefined, id }).catch(() => -1) : -1);
+      let to = want ?? cat;
+      let row = await where(to);
+      if (row < 0 && id && to) { const r = await where(''); if (r >= 0) { to = ''; row = r; } }
+      if (page !== 'guide') return;
+      if (to !== cat || !g) { cat = to; paintCats(); make(Math.max(0, row)); }
+      if (document.querySelector('dialog[open]')) return;
+      await reach(Math.max(0, row), Date.now());
+      mark();
+      // What was on last starts again in the preview.
+      if (row >= 0 && !Player.active()) { clearTimeout(toChannel.t); toChannel.t = setTimeout(() => { const c = body.querySelector(`.grow1[data-id="${CSS.escape(id)}"]`)?.chan; if (c && page === 'guide' && !Player.active() && !document.hidden) tune(c); }, 250); }
+    };
+    if (TV) { cleanup.push(() => { clearTimeout(toChannel.t); guideTo = null; }); guideTo = toChannel; }
     const keys = async (e) => {
       const el = document.activeElement;
       const row = el?.closest?.('.grow1');
@@ -546,6 +663,13 @@ const App = (() => {
       const i = +row.dataset.i;
       const onChan = el.classList.contains('gchan');
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'PageUp' || e.key === 'PageDown') {
+        if (TV) {
+          e.preventDefault();
+          e.stopPropagation();
+          const by = { ArrowUp: -1, ArrowDown: 1, PageUp: -6, PageDown: 6 }[e.key];
+          reach(Math.abs(by) === 1 ? (i + by + g.total) % g.total : Math.max(0, Math.min(g.total - 1, i + by)), at.t, onChan); // past either end it comes round again
+          return;
+        }
         const to = Math.max(0, Math.min(g.total - 1, i + { ArrowUp: -1, ArrowDown: 1, PageUp: -6, PageDown: 6 }[e.key]));
         e.preventDefault();
         e.stopPropagation();
@@ -577,8 +701,9 @@ const App = (() => {
     const wheel = debounce((d) => shift(d), 60);
     cats.addEventListener('keydown', (e) => {
       const el = document.activeElement;
-      const to = { ArrowDown: el.nextElementSibling, ArrowUp: el.previousElementSibling }[e.key];
+      const to = { ArrowDown: el.nextElementSibling || (TV && cats.firstElementChild), ArrowUp: el.previousElementSibling || (TV && cats.lastElementChild) }[e.key];
       if (to) { e.preventDefault(); to.focus(); }
+      if (TV && e.key === 'ArrowRight') { e.preventDefault(); if (g.total) reach(at.row, Date.now()); else if (!box.hidden) box.focus(); return; }
       if (e.key === 'ArrowRight') { e.preventDefault(); focusRow(+(body.querySelector('.grow1')?.dataset.i || 0), Date.now()); }
     });
 
@@ -587,20 +712,35 @@ const App = (() => {
       !TV && h('div.gbar', null, areaButton(), h('div.grow'),
         h('button.btn', { onclick: () => shift(-2), 'aria-label': 'Earlier' }, icon('left', 16)), h('button.btn', { onclick: () => shift(0) }, 'Now'), h('button.btn', { onclick: () => shift(2), 'aria-label': 'Later' }, icon('right', 16))),
       S.status.guideError && !S.status.guideAt ? h('p.note', null, `The TV guide didn't load: ${S.status.guideError}`) : null,
-      h('div.gmain', null, cats, h('div.ggridw', null, head, h('div.gbody', null, body, line)))));
+      h('div.gmain', null, cats, h('div.ggridw', null, box, head, h('div.gbody', null, body, line)))));
     const loadCats = async () => {
       const list = await call('cats', 'live');
-      if (cat && cat !== '★' && !list.some((c) => c.name === cat)) cat = '';
+      if (cat && cat !== '★' && !finding() && !list.some((c) => c.name === cat)) cat = '';
+      if (TV) { await tvCats(list); return; }
       cats.replaceChildren(...[['★', 'Favorites'], ['', 'All channels'], ...list.map((c) => [c.name, c.name])].map(([v, t]) => h('button.cat' + (v === cat ? '.on' : ''), {
         title: t, onclick: (e) => { cat = v; remember('guide', v); for (const b of cats.children) b.classList.remove('on'); e.currentTarget.classList.add('on'); make(); if (TV) intoGrid(); }
       }, h('span', null, t))));
-      if (TV) cats.append(h('button.cat.pickarea', { onclick: areaSheet }, icon('pin', 18), h('span', null, areaText())));
     };
-    loadCats().then(() => { make(); settle(); });
+    const tvCats = async (list) => {
+      const off = await api.call('tv:hidden').catch(() => []);
+      cats.replaceChildren(...[['★', 'Favorites'], ['', 'All channels'], ...list.map((c) => [c.name, c.title || c.name]), [FIND, 'Search']].map(([v, t]) => h('button.cat', {
+        'data-v': v, onclick: () => {
+          cat = v === FIND ? FIND + box.value.trim() : v;
+          if (v !== FIND) remember('guide', v);
+          paintCats();
+          make();
+          if (v === FIND) window.TV.type(box); else intoGrid();
+        }
+      }, v === FIND && icon('search', 18), h('span', null, t))),
+      h('button.cat.pickarea', { onclick: areaSheet }, icon('pin', 18), h('span', null, areaText())),
+      off.length ? h('button.cat.pickarea', { onclick: () => window.Live.hiddenList() }, icon('eye-off', 18), h('span', null, `Hidden channels (${off.length})`)) : '');
+      paintCats();
+    };
+    loadCats().then(() => { if (TV) { toChannel(); return; } make(); settle(); });
     Player.setDock(screen);
     cleanup.push(() => { g?.destroy(); Player.setDock(null); });
-    refreshPage = async () => { await loadCats(); g?.refresh(); };
-    every(30000, () => {
+    refreshPage = async () => { const inCats = cats.contains(document.activeElement) && document.activeElement.dataset.v; await loadCats(); if (TV && inCats !== false) cats.querySelector(`[data-v="${inCats || ''}"]`)?.focus(); if (TV) renew(); else g?.refresh(); };
+    const renew = () => {
       const held = body.contains(document.activeElement) && document.activeElement;
       const onChan = held && held.classList.contains('gchan');
       if (Date.now() - from > HALF && Date.now() - from < 2 * HALF) from = floor(Date.now());
@@ -610,7 +750,8 @@ const App = (() => {
         if (!held || page !== 'guide') return;
         if (onChan) body.querySelector(`.grow1[data-i="${row}"] .gchan`)?.focus({ preventScroll: true }); else focusRow(row, t);
       });
-    });
+    };
+    every(30000, renew);
   }
   function openSheet(...kids) {
     sheet.replaceChildren(h('button.arrow.sheetx', { 'aria-label': 'Close', onclick: () => sheet.close() }, icon('close', 16)), ...kids.filter(Boolean));
@@ -821,7 +962,7 @@ const App = (() => {
   }
 
   const Addons = makeAddons({
-    view, call, go, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, mix,
+    view, call, go, finder, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, mix,
     state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
   });
   const Title = makeTitle({
@@ -835,7 +976,7 @@ const App = (() => {
     Player.restyle(S.settings);
   }
   const Settings = makeSettings({
-    view, call, go, Addons, openSheet, sheet, remember, last, apply, navOrder, saveNav, areaText, areaSheet, editSource, LABEL, CHILD, styled,
+    view, call, go, Addons, openSheet, sheet, remember, last, apply, navOrder, saveNav, areaText, areaSheet, editSource, LABEL, KIDS, child, loose, styled,
     state: () => S, setRefresh: (f) => { refreshPage = f; }
   });
   const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75];
@@ -883,5 +1024,5 @@ const App = (() => {
   }
 
   api.call('boot').then((b) => { S = b; styled(); go('home'); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
-  return { playLive, resumed, chooseSource, peek, playFrom: (d, i) => { const p = d.progress[d.eps[i].id]; playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0); }, go, save: (p) => Settings.save(p), get settings() { return S.settings; } };
+  return { playLive, resumed, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; }, chooseSource, peek, playFrom: (d, i) => { const p = d.progress[d.eps[i].id]; playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0); }, go, save: (p) => Settings.save(p), get settings() { return S.settings; } };
 })();

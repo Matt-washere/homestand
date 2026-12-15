@@ -110,7 +110,7 @@ class VirtualGrid {
     host.replaceChildren(this.inner);
     this.onScroll = () => { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); };
     host.addEventListener('scroll', this.onScroll);
-    this.ro = new ResizeObserver(() => { this.measure(); this.clear(); this.draw(); });
+    this.ro = new ResizeObserver(() => { const was = this.cw; this.measure(); if (!window.HomestandTV || this.cw !== was) this.clear(); this.draw(); }); // on a TV a change of height keeps the highlighted card
     this.ro.observe(host);
     this.measure();
     this.load(0);
