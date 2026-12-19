@@ -156,7 +156,7 @@ const makeAddons = (x) => {
     const f = { view: 'board', key: '', genre: '', ...last.addons };
     if (section && typeof section === 'object') Object.assign(f, { key: '', genre: '' }, { view: section.type || section.kind, key: section.key || '', genre: section.genre || '' });
     else if (typeof section === 'string') Object.assign(f, { view: section, key: '', genre: '' });
-    if (f.view === 'find') f.view = 'board';
+    if (f.view === 'find' && section !== 'find') f.view = 'board'; // the search tab only when asked for, as a voice search does
     const body = h('div.vscroll');
     const seg = h('div.seg', { role: 'group', 'aria-label': 'Show' });
     const bar = h('div.filters');

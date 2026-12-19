@@ -701,6 +701,10 @@ kbd { min-width: 34px; padding: 7px 11px; border-radius: 8px; background: #fffff
 .import { display: flex; flex-direction: column; gap: 14px; align-items: flex-start; min-width: 440px; }
 .import .set { width: 100%; margin: 0; border-radius: 14px; }
 .linkcode { display: flex; gap: 22px; align-items: center; }
+.traktsite { font-size: 20px; font-weight: 600; margin: 4px 0 10px; }
+.linkcode.traktcode { display: block; font-size: 36px; font-weight: 700; letter-spacing: 6px; margin: 6px 0 14px; }
+.traktkeys { flex-wrap: wrap; }
+.traktkeys input { flex: 1 1 220px; min-width: 0; }
 .linkcode img { width: 150px; height: 150px; border-radius: 12px; background: #fff; }
 .linkcode > div { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; }
 .code { font-size: 38px; letter-spacing: 5px; user-select: text; }
@@ -783,3 +787,10 @@ kbd { min-width: 34px; padding: 7px 11px; border-radius: 8px; background: #fffff
 .cityopt.on { background: #2f6fe8; color: #fff; }
 .cityopt.on small { color: #ffffffb3; }
 .citylist .dim { padding: 10px 12px; margin: 0; }
+
+/* Recent searches */
+.recentq { margin: 18px 0 8px; }
+.recentq h2 { font-size: 15px; font-weight: 600; color: var(--dim, #a2a7bd); margin: 0 0 10px; }
+.recentq .chips { flex-wrap: wrap; }
+.recentq .chip { display: inline-flex; align-items: center; gap: 6px; }
+.recentq .clearq { opacity: .7; }

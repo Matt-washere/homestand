@@ -26,6 +26,8 @@ const addons = require('./addons');
 const vod = require('./vod');
 const importer = require('./importer');
 const backup = require('./backup');
+const trakt = require('./trakt');
+const suggest = require('./suggest');
 
 let win = null;
 let blocker = null;
@@ -34,7 +36,8 @@ const send = (ch, d) => { if (win && !win.isDestroyed()) win.webContents.send(ch
 function publicSettings() {
   const s = store.load();
   // Passwords and add-on links stay in this process; the window only learns whether one is set.
-  return { ...s, addons: addons.publicList(), sources: s.sources.map(({ password, ...r }) => ({ ...r, hasPassword: !!password })) };
+  const { trakt: _t, ...rest } = s; // Trakt's codes stay here too
+  return { ...rest, trakt: trakt.status(), addons: addons.publicList(), sources: s.sources.map(({ password, ...r }) => ({ ...r, hasPassword: !!password })) };
 }
 const boot = () => ({
   settings: publicSettings(), status: catalog.status(), counts: catalog.counts(),
@@ -193,9 +196,25 @@ const handlers = {
   watched: ({ items, on }) => {
     if (on && items[0]) vod.remember(items[0].ref.show || items[0].ref.id);
     for (const x of items) if (on) store.setProgress({ key: x.ref.id, ...x, pos: 1, dur: 1 }); else store.removeProgress(x.ref.id);
+    trakt.marked(items.map((x) => x.ref), on, subtitleId);
   },
+  // Trakt: the user's own app codes, then a code typed in at trakt.tv/activate.
+  'trakt:keys': ({ id, secret }) => {
+    const ok = (v) => typeof v === 'string' && /^[A-Za-z0-9._~-]{20,200}$/.test(v.trim()); // older apps: 64 hex; newer ones: shorter, mixed case
+    const sec = typeof secret === 'string' ? secret.trim() : ''; // newer Trakt apps have none
+    if (!ok(id) || (sec && !ok(sec))) throw new Error('That doesn’t look like a Trakt Client ID. Copy it again from your Trakt app’s page, without spaces.');
+    store.save({ trakt: { ...(store.load().trakt || {}), id: id.trim(), secret: sec, token: null, user: '' } });
+    return boot();
+  },
+  'trakt:start': () => trakt.start(),
+  'trakt:wait': async () => { await trakt.wait(); return boot(); },
+  'trakt:cancel': () => trakt.cancel(),
+  'trakt:off': async () => { await trakt.disconnect(); return boot(); },
+  'trakt:sync': async () => { await trakt.sync(true); return boot(); },
+  'trakt:site': () => shell.openExternal('https://trakt.tv/oauth/applications/new'),
   progress: (e) => {
     delete e.ref.pick; // a number that only means something until the app closes
+    trakt.progress(e, subtitleId);
     vod.remember(e.ref.show || e.ref.id);
     store.setProgress(e);
   },
@@ -220,6 +239,7 @@ const handlers = {
   'subs:load': (n) => vod.loadSubs(n),
   close: async () => {
     openCount++;
+    trakt.stopped();
     playing = null;
     if (blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
     await media.close();
@@ -230,7 +250,7 @@ const handlers = {
   'sports:networks': () => { const s = store.load(); return sports.networks([...s.leagues, ...s.sportsExtra]); },
   'sports:channels': (g) => sports.channelsFor(g),
   'settings:save': (p) => {
-    const { sources, addons: _a, vodMode, ...rest } = p; // these have their own calls below
+    const { sources, addons: _a, vodMode, trakt: _t, ...rest } = p; // these have their own calls below
     store.save(rest);
     if (rest.zoom) applyZoom();
     if (rest.fetchInfo) catalog.refreshFacts();
@@ -263,6 +283,7 @@ const handlers = {
   'vod:catalogs': () => vod.catalogs(),
   'vod:browse': (q) => vod.browse(q),
   'vod:search': (q) => vod.search(String(q)),
+  'vod:suggest': (q) => (viaAddons() ? suggest.suggest(String(q)) : []),
   'vod:streamers': (ref) => vod.streamers(ref),
   'vod:streams': (q) => vod.streams(q),
   'vod:because': () => (viaAddons() ? vod.because() : null),
@@ -384,8 +405,9 @@ else {
     catalog.init(() => send('status', { status: catalog.status(), counts: catalog.counts() }));
     setInterval(() => { if (store.load().sources.length) catalog.refresh(false); backup.autoSave(); }, 30 * 60e3);
     setTimeout(backup.autoSave, 20e3);
+    trakt.begin((d) => send('trakt', d));
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { media.stopNow(); store.saveState(true); backup.autoSave(); });
+  app.on('before-quit', () => { trakt.stopped(); media.stopNow(); store.saveState(true); backup.autoSave(); });
 }
 module.exports = { restoreBackup }; // the TV build brings its own way of choosing a file

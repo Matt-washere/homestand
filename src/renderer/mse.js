@@ -65,6 +65,7 @@ class StreamPlayer {
   }
   load(src, opts = {}) {
     Object.assign(this, { src, tc: false, retries: 0, audio: opts.audio ?? -1, sub: opts.sub ?? -1, quality: opts.quality ?? -1, sdr: opts.sdr ?? true, wantPlay: true, cushion: CUSHION.start });
+    this.textSub = src.subs?.some((x) => x.index === this.sub && x.type === 'text') ? this.sub : -1;
     this.run(opts.start || 0);
   }
   stop() {
@@ -117,6 +118,15 @@ class StreamPlayer {
   }
   pause() { this.wantPlay = false; this.v.pause(); }
   setTracks({ audio = this.audio, sub = this.sub, quality = this.quality, sdr = this.sdr }) {
+    // Text subtitles keep arriving alongside the picture, so turning them off, or back on to the same ones,
+    // only hides or shows them. Picture-based ones are drawn into the video, and do need a fresh start.
+    const text = (i) => i >= 0 && !!this.src?.subs?.some((x) => x.index === i && x.type === 'text');
+    if (audio === this.audio && quality === this.quality && sdr === this.sdr && sub !== this.sub && (sub < 0 ? text(this.sub) : sub === this.textSub)) {
+      this.sub = sub;
+      for (const tr of this.v.textTracks) tr.mode = sub < 0 ? 'hidden' : 'showing';
+      return;
+    }
+    this.textSub = text(sub) ? sub : -1; // what ffmpeg will be sending
     this.quality = quality;
     this.sdr = sdr;
     this.tc = false;

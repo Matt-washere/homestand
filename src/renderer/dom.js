@@ -1,5 +1,15 @@
 'use strict';
 // Tiny DOM helpers. Playlist text is untrusted, so everything goes through textContent.
+// With several sound tracks, the English one: by its language tag, or by its name when the tag is missing.
+// Commentary and described-video tracks are passed over. -1 when there's no choice to make.
+function englishAudio(list) {
+  if (!list || list.length < 2) return -1;
+  const extra = /comment|descri|\bAD\b|narrat|isolated|music only/i;
+  const tagged = (a) => /^(en|eng|english)$/i.test(a.lang || '');
+  const named = (a) => (!a.lang || /^(und|unk|mis|zxx)$/i.test(a.lang)) && /\benglish\b|\beng\b|\ben\b/i.test(a.title || '');
+  const pick = list.find((a) => tagged(a) && !extra.test(a.title || '')) || list.find((a) => named(a) && !extra.test(a.title || ''));
+  return pick ? pick.index : -1;
+}
 function h(tag, props, ...kids) {
   const [t, ...cls] = tag.split('.');
   const el = document.createElement(t || 'div');
@@ -17,6 +27,7 @@ function h(tag, props, ...kids) {
 
 const ICONS = {
   home: 'M3 11l9-8 9 8M5 9.5V21h5v-6h4v6h5V9.5',
+  sort: 'M4 6h10M4 12h7M4 18h4M17 4v16M13.5 16.5 17 20l3.5-3.5',
   live: 'M4 6h16v11H4zM8 21h8M12 17v4',
   guide: 'M4 5h16v14H4zM4 10h16M4 14.5h16M9.5 10v9',
   sports: 'M7 4h10v5a5 5 0 0 1-10 0zM7 6H4c0 3 1 5 3.5 5M17 6h3c0 3-1 5-3.5 5M12 14v4M9.5 18h5v3h-5z',
@@ -162,8 +173,12 @@ class VirtualGrid {
   draw() {
     if (!this.total || this.cw <= 0) return;
     const rh = this.ch + this.gap;
-    const a = Math.max(0, Math.floor(this.host.scrollTop / rh) - 2) * this.cols;
-    const b = Math.min(this.total, (Math.ceil((this.host.scrollTop + this.host.clientHeight) / rh) + 2) * this.cols);
+    const extra = window.HomestandTV && this.single ? 6 : 2; // on a TV, the rows a remote reaches next are ready before they're seen
+    const a = Math.max(0, Math.floor(this.host.scrollTop / rh) - extra) * this.cols;
+    const b = Math.min(this.total, (Math.ceil((this.host.scrollTop + this.host.clientHeight) / rh) + extra) * this.cols);
+    // Ask for the next page early too, so holding the button doesn't run into rows still loading.
+    const ahead = Math.floor(Math.min(this.total - 1, b + this.PAGE / 2) / this.PAGE);
+    if (!this.pages.has(ahead)) this.load(ahead);
     for (const [i, c] of this.cells) {
       if ((i < a || i >= b) && !c.contains(document.activeElement)) { c.remove(); this.cells.delete(i); }
     }

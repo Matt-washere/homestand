@@ -44,6 +44,9 @@ Also included:
 - **A home page that adapts:** it leads with what you watch most and drops what you never use
 - **A Library** for titles you save, like or love, with the episode you're on
 - **Backups:** your Library, history and settings in one file, by hand or saved automatically each day
+- **Search that finds things early:** popular titles show up as you type ("fan" finds *Fantastic Four*), with your recent searches when the box is empty
+- **English audio by default** when a file has several sound tracks
+- **Trakt sync,** with your own free Trakt app: see [Multiview and Trakt](#multiview-and-trakt)
 - **No ads, accounts or tracking**
 
 ## Download
@@ -59,7 +62,7 @@ You need 64-bit Windows 10 or 11. Nothing else has to be installed.
 > [!NOTE]
 > The TV version has only been tested on the **NVIDIA Shield TV** so far. Other Android TV boxes running Android 7.1 or newer may work, but haven't been tried. Google TV streamers and Fire TV are untested.
 
-The same app, made for a remote: a guide with the channel playing in the corner, a full-screen info bar with your recent channels, a menu on a long press of OK for favorites and hiding channels, and a player for movies and shows with subtitles, audio tracks, speed and picture fit.
+The same app, made for a remote: a guide with the channel playing in the corner, a full-screen info bar with your recent channels, a menu on a long press of OK for favorites and hiding channels, and a player for movies and shows with subtitles, audio tracks, speed and picture fit. Press the remote's **microphone** button to search by voice, and use the button at the top right of the guide to sort channels by number, A to Z, or favorites first. The TV app also has [Multiview](#multiview-tv).
 
 | | |
 |---|---|
@@ -81,6 +84,33 @@ To update, do the same with a newer release. Your channels, Library and settings
 The first time it opens, choose **Set up from your phone**. Scan the QR code with a phone on the same Wi-Fi, or type the address shown into any browser. Paste your playlist link or server login and any add-on links, then press **Send to TV**. The page only works while that window is open on the TV, and only with the code it shows.
 
 You can also type everything in with the remote, and add or change playlists and add-ons later in **Settings**. Choosing add-ons this way also installs Cinemeta and OpenSubtitles, as it does on Windows.
+
+## Multiview and Trakt
+
+### Multiview (TV)
+
+Watch up to four things at once: two games, a game and a movie, four channels, anything. Open **Sports** and choose **Multiview** at the top right, then add channels, games, movies or episodes. You browse Live TV, Sports or Movies & TV as usual, and whatever you'd normally play is added instead.
+
+- **Layouts:** two side by side, one big and one small, or top and bottom; three as one big and two small, two above one, or three across; four as a grid, one big and three small, or one big and three below
+- **Sound:** the stream with the gold frame is the one you hear, and the others are muted. The arrow keys move the frame, and the sound goes with it.
+- **OK** opens a menu to pick what you hear, change the layout, pause, change what's playing, or leave. **Hold OK** puts the selected one full screen; hold again to go back.
+
+Each stream is a separate connection to your provider, so your plan has to allow that many at once. Boxes play at up to 1080p, and Dolby sound is decoded so it can be turned down.
+
+### Trakt sync
+
+[Trakt](https://trakt.tv) keeps what you've watched, and where you stopped, the same between Homestand on your PC, Homestand on your TV, and other apps that use Trakt. It covers movies and shows from add-ons (anything with an IMDb number). Live TV isn't sent.
+
+**Homestand doesn't come with a Trakt app of its own. You make your own, which is free and takes two minutes,** so nobody shares a key and your sync is between you and Trakt.
+
+1. Sign in at trakt.tv and open [trakt.tv/oauth/applications/new](https://trakt.tv/oauth/applications/new).
+2. Give it any name, put `urn:ietf:wg:oauth:2.0:oob` as the **Redirect URI**, and save.
+3. Copy its **Client ID**. Newer Trakt apps have no Client Secret; if yours shows one, keep that too.
+4. **On Windows:** go to **Settings → Profile and backup → Trakt**, paste the Client ID (and the secret, if there is one), and choose **Save**, then **Connect**.
+5. **On a TV:** go to **Settings → Profile and backup → Trakt → Add from your phone**, paste the Client ID on the page that opens on your phone, and choose **Send to TV**. Then choose **Connect**.
+6. Homestand shows a code. Enter it on the Trakt activation page it shows.
+
+After that it checks Trakt when it starts and every 15 minutes, or straight away with **Sync now**. Your Trakt app's ID and sign-in stay on that device and aren't included in backups. If you build Homestand yourself, keep your Client ID out of your fork's code; enter it in Settings like anyone else.
 
 ## How to use it
 
@@ -149,7 +179,7 @@ The guide comes from your provider, and many don't cover every channel. Homestan
 Try another channel first. If only one fails, it's probably offline. If they all fail, check that your subscription is active and that you're not over your provider's device limit.
 
 **Does my history sync between computers?**
-No. There are no accounts. You can move everything with a backup file under **Settings → Profile and backup**.
+Yes, if you connect your own Trakt app: see [Trakt sync](#trakt-sync). Homestand has no accounts of its own. You can also move everything with a backup file under **Settings → Profile and backup**.
 
 **Does it work on Mac, Linux or phones?**
 No. It runs on Windows and Android TV, and the Android TV version has only been tested on the NVIDIA Shield so far.
@@ -165,6 +195,8 @@ Homestand connects to:
 - **Your provider,** for your playlist, guide and streams
 - **ESPN,** for scores
 - **Cinemeta, Metahub and IMDb,** for posters, descriptions, genres and ratings. Cinemeta and Metahub are sent the title or IMDb number. You can turn this off in Settings.
+- **IMDb's title suggestions,** for search: what you type is sent when the popular titles don't already match it.
+- **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got.
 - **YouTube,** only when you press Trailer. It plays in YouTube's own embedded player.
 - **epgshare01,** for TV listings your provider's guide is missing. It isn't sent anything about you or your playlist. You can turn this off in Settings.
 - **Add-ons you use,** which are sent the titles you open and search for. Subtitle add-ons, OpenSubtitles included, are also sent the file's name, size and fingerprint when it came from an add-on.

@@ -184,7 +184,7 @@ const Player = (() => {
       if (info.sidecar) {
         sp.load(info, { start: start || 0, ...pickQuality(info.qualities) });
         if (s) sideSubs(s.index);
-      } else sp.load(info, { start: start || 0, sub: s ? s.index : -1, sdr: !hdrOn() });
+      } else sp.load(info, { start: start || 0, sub: s ? s.index : -1, audio: englishAudio(info.audio), sdr: !hdrOn() });
       showPlay();
       if (!live) findOutside(info.sid, s ? [] : prefs());
     } catch (e) {
@@ -293,7 +293,7 @@ const Player = (() => {
   });
   let side = -1; // subtitle track loaded as its own file
   const clearCues = () => { track.mode = 'hidden'; for (const c of [...(track.cues || [])]) track.removeCue(c); };
-  const addCues = (cues) => { track.mode = 'showing'; for (const c of cues) { const q = new VTTCue(c.s, c.e, c.t); q.line = cueLine; track.addCue(q); } };
+  const addCues = (cues, show = true) => { if (show) track.mode = 'showing'; for (const c of cues) { const q = new VTTCue(c.s, c.e, c.t); q.line = cueLine; track.addCue(q); } };
   async function sideSubs(index) {
     side = index;
     clearCues();
@@ -515,7 +515,7 @@ const Player = (() => {
   }
   api.on('subs', ({ sid, n, cues }) => {
     if (!now?.info || sid !== now.info.sid || +n !== sp.gen || outside.at >= 0) return;
-    addCues(cues);
+    addCues(cues, sp.sub >= 0); // kept while hidden, so turning them back on is instant
   });
 
   function closeDrawer() { drawer.hidden = true; drawerGrid?.destroy(); drawerGrid = null; }

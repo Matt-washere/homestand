@@ -31,7 +31,7 @@ const DEFAULTS = {
   leagues: ['nfl', 'ncaaf', 'nba', 'ncaam', 'mlb', 'nhl', 'epl', 'mls', 'ucl', 'ufc', 'f1'],
   sportsExtra: ['redzone', 'golf', 'tennis'] // channels on the Sports page that don't follow from a league
 };
-const SECRET = ['sources', 'addons']; // settings that can hold logins or account keys
+const SECRET = ['sources', 'addons', 'trakt']; // settings that can hold logins or account keys
 const file = (n) => path.join(app.getPath('userData'), n);
 let settings = null;
 let state = null;

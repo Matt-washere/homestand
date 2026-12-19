@@ -116,8 +116,9 @@ const makeSettings = (x) => {
     }).catch(() => {});
     const line = (name, ...more) => h('div.set', null, h('div', null, h('b', null, name), ...more));
     const profile = card('Your profile', line('What’s saved', you), line('Space used', room));
-    if (TV) return [profile, card('Backup', h('div.set', null, label('Back up or restore', 'Saves your Library, history, likes and settings to a phone or computer, or brings them back. Do this now and then, because a backup is the only copy if this TV is reset.'), h('button.btn.primary', { onclick: phoneSheet }, 'Use phone or computer')))];
-    return [profile,
+    const sync = traktCard();
+    if (TV) return [profile, sync, card('Backup', h('div.set', null, label('Back up or restore', 'Saves your Library, history, likes and settings to a phone or computer, or brings them back. Do this now and then, because a backup is the only copy if this TV is reset.'), h('button.btn.primary', { onclick: phoneSheet }, 'Use phone or computer')))];
+    return [profile, sync,
       card('Backup', toggle('backupLinks', 'Include playlist logins and add-on links', 'With these, a new computer is ready to go after restoring. Anyone who gets the file could use them, so keep it private.'),
         h('div.set', null, label('Save a backup', 'One file with your Library, history, likes and settings.'), h('button.btn.primary', { onclick: async () => { if (await call('backup:save')) toast('Backup saved'); } }, 'Save')),
         h('div.set', null, h('div', null, h('b', null, 'Automatic backup'), h('small', null, s.backupDir || 'Saves a copy each day you use Homestand and keeps the last 14. Choose a OneDrive folder or another drive, so it survives if this PC doesn’t.'), ran),
@@ -158,7 +159,7 @@ const makeSettings = (x) => {
     x.openSheet(h('h2', null, 'Set up from your phone'), h('div.import', null, h('p.dim', null, 'On a phone or computer on the same Wi-Fi as this TV, open this page. Paste your playlist link or server login, and any add-on links, then send them here.'),
         h('div.linkcode', null, h('img', { src: r.qr, alt: 'QR code for the setup page' }), h('div', null, h('b.addr', null, r.url.slice(7, r.url.lastIndexOf('/') + 1), h('wbr'), r.url.slice(r.url.lastIndexOf('/') + 1)), h('small', null, 'Scan with a phone’s camera, or type this address into a web browser.'))),
         say, h('button.btn.primary', { onclick: () => x.sheet.close() }, 'Done')));
-    phoneSetup.said = (m) => { got = true; say.textContent = `Added ${[m.playlists && 'your playlist', m.addons && many(m.addons, 'add-on')].filter(Boolean).join(' and ')}. Send more, or press Done to start.`; };
+    phoneSetup.said = (m) => { got = true; say.textContent = `Added ${[m.playlists && 'your playlist', m.addons && many(m.addons, 'add-on'), m.trakt && 'your Trakt Client ID'].filter(Boolean).join(' and ')}. Send more, or press Done to start.`; };
   }
   if (TV) api.on('share', (m) => { if (m.setup) phoneSetup.said?.(m.setup); else if (m.restored) restored(m.restored); else if (m.over) x.sheet.close(); });
 
@@ -182,6 +183,55 @@ const makeSettings = (x) => {
     ['Help', [...(TV ? [] : [['keys', 'keys', 'Shortcuts', keys]]), ['about', 'info', 'About', about]]]
   ];
   const flat = SECTIONS.flatMap(([, l]) => l);
+
+  // ---- Trakt: what's watched, kept in step with other devices and Stremio ----
+  // On a TV only in the private build that has it switched on.
+  function traktCard() {
+    if (TV && !window.HomestandMine) return null;
+    const t = S().settings.trakt || {};
+    const ago = (n) => { const m = Math.round((Date.now() - n) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : day(n); };
+    const about = 'Keeps what you’ve watched, and where you stopped, the same on this ' + (TV ? 'TV' : 'PC') + ', your other devices and Stremio. Movies and shows from add-ons only; live TV isn’t sent.';
+    if (t.on) {
+      return card('Trakt', h('div.set', null, label(`Connected as ${t.user}`, t.error ? `Last try failed: ${t.error}` : t.at ? `Last checked ${ago(t.at)}. Checks again every 15 minutes.` : about),
+        h('div.row', null, h('button.btn.traktsync', { onclick: async (e) => { e.target.disabled = true; try { apply(await call('trakt:sync')); toast('Up to date with Trakt'); } catch (err) { toast(err.message); } draw(); } }, 'Sync now'),
+          h('button.btn', { onclick: async () => { apply(await call('trakt:off')); draw(); } }, 'Disconnect'))),
+        !TV && !t.built && keysRow(true));
+    }
+    if (t.keys) return card('Trakt', h('div.set', null, label('Connect to Trakt', about), h('button.btn.primary', { onclick: traktSheet }, 'Connect')), !TV && !t.built && keysRow(true));
+    if (TV) return card('Trakt', h('div.set', null, label('Connect to Trakt', about + ' First make a free Trakt app of your own at trakt.tv/oauth/applications, then send its Client ID from your phone.'), h('button.btn', { onclick: phoneSetup }, 'Add from your phone')));
+    return card('Trakt', h('div.set', null, label('Connect to Trakt', about + ' First make a free Trakt app: any name, and urn:ietf:wg:oauth:2.0:oob as its redirect address. Then copy its Client ID below, and its Client Secret if Trakt shows one.'),
+      h('button.btn', { onclick: () => call('trakt:site') }, 'Open Trakt')), keysRow(false));
+  }
+  function keysRow(have) {
+    const id = h('input', { type: 'text', placeholder: 'Client ID', 'aria-label': 'Trakt Client ID', spellcheck: false });
+    const secret = h('input', { type: 'password', placeholder: 'Client Secret (if it has one)', 'aria-label': 'Trakt Client Secret, if it has one' });
+    return h('div.set.traktkeys', null, label(have ? 'Use a different Trakt app' : 'Your Trakt app', 'Kept on this PC, encrypted.'), id, secret,
+      h('button.btn', { onclick: async () => { try { apply(await call('trakt:keys', { id: id.value, secret: secret.value })); draw(); } catch (e) { toast(e.message); } } }, 'Save'));
+  }
+  async function traktSheet() {
+    let c;
+    try { c = await call('trakt:start'); } catch (e) { toast(e.message); return; }
+    const say = h('p.dim', { role: 'status' }, h('i.spin.tiny'), ' Waiting for the code…');
+    x.openSheet(h('h2', null, 'Connect to Trakt'), h('div.import', null, h('p', null, `On your phone or computer, go to`), h('p.traktsite', null, c.url.replace(/^https?:\/\//, '')),
+      h('p', null, 'and enter this code:'), h('p.linkcode.traktcode', null, c.code), say, h('p.dim', null, `The code works for ${c.minutes} minutes.`)));
+    const sheet = document.getElementById('sheet');
+    const stop = () => call('trakt:cancel').catch(() => {});
+    sheet.addEventListener('close', stop, { once: true });
+    try {
+      apply(await call('trakt:wait'));
+      sheet.removeEventListener('close', stop);
+      sheet.close();
+      toast(`Connected to Trakt as ${S().settings.trakt.user}`);
+      draw();
+      if (TV) setTimeout(() => window.TV.start(view.querySelector('.traktsync')), 100); // not on Disconnect
+    } catch (e) { if (e.message !== 'cancelled' && sheet.open) say.replaceChildren(e.message); }
+  }
+  api.on('trakt', async (d) => {
+    const b = await call('boot').catch(() => null);
+    if (b) apply(b);
+    if (d.signedOut) toast('Trakt signed this device out. Connect again in Settings.');
+    if (d.synced) App.refresh();
+  });
 
   // ---- page ----
   let at = 'look';
