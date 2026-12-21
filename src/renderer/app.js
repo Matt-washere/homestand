@@ -544,7 +544,7 @@ const App = (() => {
       const paint = () => {
         chips.replaceChildren(...[['', 'All'], ['series', 'TV shows'], ['movie', 'Movies'], (d.fav.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked'], !TV && ['saved', 'Downloaded']].filter(Boolean).map(([k, t]) => h('button.chip' + (only === k ? '.on' : ''), { onclick: () => { only = k; remember('mylist', k); paint(); } }, t)));
         const mine = !TV && only === 'saved';
-        folder.hidden = down.hidden = !mine;
+        if (down) folder.hidden = down.hidden = !mine; // the TV has no downloads
         grid.hidden = mine;
         savedOn = mine ? down : null;
         if (mine) { down.show(savedList); return; }
