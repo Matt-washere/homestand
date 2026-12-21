@@ -41,6 +41,9 @@ const cache = new Map();
 const norm = (s) => ' ' + String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
 const has = (hay, needle) => needle.trim() !== '' && hay.includes(needle);
 
+// One team, whichever competition it's playing in: soccer clubs keep their number across leagues.
+const teamKey = (id, team) => `${LEAGUES[id].path.startsWith('soccer') ? 'soccer' : id}:${team.id}`;
+
 function shape(ev, id) {
   const comp = (ev.competitions || [])[0] || {};
   const st = (comp.status || ev.status || {});
@@ -56,6 +59,7 @@ function shape(ev, id) {
     sides.sort((a) => (a.homeAway === 'away' ? -1 : 1));
     if (LEAGUES[id].path.startsWith('soccer')) sides.reverse();
     g.teams = sides.map((c) => ({
+      key: teamKey(id, c.team),
       name: c.team.shortDisplayName || c.team.displayName, full: c.team.displayName, loc: c.team.location || '', nick: c.team.name || '', abbr: c.team.abbreviation || '',
       logo: c.team.logo || '', score: g.state === 'pre' ? '' : String(c.score ?? ''), win: !!c.winner, home: c.homeAway === 'home',
       rank: c.curatedRank && c.curatedRank.current <= 25 ? c.curatedRank.current : 0, rec: ((c.records || [])[0] || {}).summary || ''
@@ -81,6 +85,18 @@ async function league(id, ymd) {
     if (c) return c.games;
     throw e;
   }
+}
+
+const teamLists = new Map();
+async function teams(id) {
+  if (!LEAGUES[id]) return [];
+  if (teamLists.has(id)) return teamLists.get(id);
+  const r = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${LEAGUES[id].path}/teams?limit=1000`, { signal: AbortSignal.timeout(15000) }).catch(() => null);
+  if (!r || !r.ok) throw new Error("Couldn't get the list of teams. Check your internet connection.");
+  const all = ((((await r.json()).sports || [])[0] || {}).leagues || [])[0];
+  const list = ((all && all.teams) || []).map(({ team: t }) => ({ key: teamKey(id, t), name: t.displayName, logo: ((t.logos || [])[0] || {}).href || '' })).sort((a, b) => a.name.localeCompare(b.name));
+  if (list.length) teamLists.set(id, list);
+  return list;
 }
 
 async function day(ymd, ids) {
@@ -194,8 +210,9 @@ function networks(wanted) {
   }
   // "NFL RedZone US" first, then plain RedZone feeds, then multi-game boxes that include it.
   const rank = (p) => (/^nfl red ?zone( us| usa)?$/.test(p) ? (home.test(p) ? 0 : 1) : / [a-z]+ (at|vs|v) /.test(p) || (p.match(/ [a-z]{2,3} [a-z]{2,3} /g) || []).length > 1 ? 3 : 2);
-  const redzone = !picked.has('redzone') ? [] : all.filter(([p]) => /\bred ?zone\b/.test(p)).sort((a, b) => rank(a[0]) - rank(b[0])).slice(0, 12).map(([, c]) => catalog.card(c));
-  return { redzone, networks: list };
+  // feeds: always found, for the NFL tab; redzone: only when it's pinned to the top of the Sports page.
+  const feeds = all.filter(([p]) => /\bred ?zone\b/.test(p)).sort((a, b) => rank(a[0]) - rank(b[0])).slice(0, 12).map(([, c]) => catalog.card(c));
+  return { redzone: picked.has('redzone') ? feeds : [], feeds, networks: list };
 }
 
-module.exports = { networks, NETWORKS, EXTRAS, LEAGUES, day, channelsFor, shape, teamIn, norm };
+module.exports = { networks, NETWORKS, EXTRAS, LEAGUES, day, teams, channelsFor, shape, teamIn, norm };

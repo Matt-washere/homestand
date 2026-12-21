@@ -85,7 +85,7 @@ function icon(name, size = 20) {
 function art(src, text, cls) {
   const box = h('div.' + cls);
   const fail = () => { box.replaceChildren(h('span.noart', null, text)); };
-  if (/^https?:/i.test(src || '')) box.append(h('img', { src, alt: '', decoding: 'async', loading: 'lazy', draggable: false, onerror: fail }));
+  if (/^(https?:|data:image\/)/i.test(src || '')) box.append(h('img', { src, alt: '', decoding: 'async', loading: 'lazy', draggable: false, onerror: fail }));
   else fail();
   return box;
 }

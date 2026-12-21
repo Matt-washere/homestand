@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker, screen, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker, screen, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 if (process.env.HOMESTAND_DATA) app.setPath('userData', process.env.HOMESTAND_DATA); // isolated profile for tests
@@ -28,8 +28,13 @@ const importer = require('./importer');
 const backup = require('./backup');
 const trakt = require('./trakt');
 const suggest = require('./suggest');
+const skips = require('./skips');
+const heard = require('./heard');
+const downloads = require('./downloads');
+const cast = require('./cast');
 
 let win = null;
+let quitting = false;
 let blocker = null;
 const send = (ch, d) => { if (win && !win.isDestroyed()) win.webContents.send(ch, d); };
 
@@ -100,7 +105,19 @@ async function library() {
   return { next, fav, liked };
 }
 
-async function home() {
+// The right-now Home: what's in progress, your channels, and saved titles split into new episodes and not started.
+async function homeNow() {
+  const st = store.getState();
+  const begun = new Set(Object.values(st.progress).map((p) => p.ref.show || p.ref.id));
+  const { next, fav } = await library();
+  return {
+    cont: next.slice(0, 21), chans: catalog.byIds('live', [...new Set([...st.fav.live, ...st.recent])].slice(0, 30)),
+    fresh: fav.filter((c) => c.fresh > 0).slice(0, 30), saved: fav.filter((c) => !(c.fresh > 0) && !begun.has(c.id)).slice(0, 30)
+  };
+}
+
+async function home(q) {
+  if (q && q.now) return homeNow();
   const st = store.getState();
   const votes = viaAddons() || catalog.facets('vod').votes;
   // With add-ons, these rows are the first movie and show catalogs; the page asks for them itself.
@@ -145,6 +162,10 @@ function restoreBackup(data, what) {
 
 let openCount = 0;
 let playing = null; // what subtitles should be looked up for
+// One show from one release: copies of the same release line up the same way every episode.
+// For the intro heard: the IMDb number when there is one, else the show itself, and the release.
+const heardKey = () => { const p = (playing.target && playing.target.pick) || {}; const id = String((playing.what && playing.what.id) || '').split(':')[0] || (playing.ref && playing.ref.show) || ''; return `${id}|${p.group || 'any'}`; };
+const shiftKey = () => { const p = (playing.target && playing.target.pick) || {}; return `${String((playing.what && playing.what.id) || '').split(':')[0]}|${p.group || (p.addon ? p.addon + '|' : '') + 'any'}`; };
 // A title the way subtitle add-ons name it. Playlist titles qualify when the provider gives an IMDb number.
 function subtitleId(ref) {
   if (ref.kind === 'live') return null;
@@ -154,6 +175,10 @@ function subtitleId(ref) {
   if (ref.kind === 'movie') return { type: 'movie', id: it.imdb };
   return ref.s > 0 && ref.e > 0 ? { type: 'series', id: `${it.imdb}:${ref.s}:${ref.e}` } : null;
 }
+
+const KEPT_SUBS = 1e6; // numbers from here up are subtitles saved with a download
+const nowPlaying = (sid) => { if (!playing || playing.sid !== sid) throw new Error('Wait until the video has opened.'); return playing; };
+const downloadDir = () => store.load().downloadDir || path.join(process.env.HOMESTAND_DATA ? app.getPath('userData') : app.getPath('videos'), 'Homestand');
 
 const handlers = {
   boot,
@@ -221,10 +246,19 @@ const handlers = {
   hide: (id) => store.hide(id),
   open: async (ref) => {
     const my = ++openCount;
-    const target = vod.mine(ref.id) ? await vod.resolve(ref) : await catalog.resolve(ref);
+    // Something downloaded plays from this PC, unless a source was picked by hand.
+    const kept = !ref.pick && ref.kind !== 'live' ? downloads.forRef(ref) : null;
+    if (!kept || kept.missing) await downloads.giveWay();
+    const target = kept && !kept.missing ? kept : vod.mine(ref.id) ? await vod.resolve(ref) : await catalog.resolve(ref);
     if (my !== openCount) throw new Error('superseded'); // looking up a source can take a while; something else was started
     const r = await media.open(ref, target);
-    playing = { sid: r.sid, what: subtitleId(ref), target };
+    playing = { sid: r.sid, what: subtitleId(ref), target, ref };
+    heard.stop();
+    // Listening for the intro: episodes only, on the PC (the TV's player has no ffmpeg to listen with).
+    if (ref.kind === 'episode' && store.load().introListen !== false && media.ffmpegPath && media.ffmpegPath()) {
+      const sid = r.sid;
+      heard.start({ sid, key: heardKey(), id: ref.id, ffmpeg: media.ffmpegPath(), tell: (intro) => send('heard', { sid, intro }) });
+    }
     if (target.addon) {
       // Add-ons answer with a short clip ("downloading", "limit reached") when the real video isn't available.
       r.notice = r.duration > 0 && r.duration < 150 && !(ref.runtime > 0 && ref.runtime < 5);
@@ -235,20 +269,113 @@ const handlers = {
     return r;
   },
   subtitle: (q) => media.subtitle(q),
-  'subs:find': async (sid) => (playing && playing.sid === sid ? vod.findSubs(playing.what, playing.target) : { list: [] }),
-  'subs:load': (n) => vod.loadSubs(n),
+  'subs:find': async (sid) => {
+    if (!playing || playing.sid !== sid) return { list: [] };
+    if (!playing.target.local) return vod.findSubs(playing.what, playing.target);
+    // The ones saved with a download come first, and are all there is without a connection.
+    const own = downloads.subsOf(playing.target.id).map((s) => ({ n: KEPT_SUBS + s.n, lang: s.lang, title: s.title, from: 'Downloaded' }));
+    const online = await Promise.race([vod.findSubs(playing.what, playing.target).catch(() => ({ list: [] })), new Promise((ok) => setTimeout(ok, own.length ? 1500 : 6000, { list: [] }))]);
+    return { more: online.more, list: [...own, ...online.list] };
+  },
+  'subs:load': (n) => (n >= KEPT_SUBS ? downloads.loadSub(playing && playing.target.id, n - KEPT_SUBS) : vod.loadSubs(n)),
+  // { sid, chapters, duration } -> { intro, recap, outro }, each { s, e } in seconds when known
+  skips: async ({ sid, chapters, duration }) => {
+    if (!playing || playing.sid !== sid) return {};
+    const parts = await skips.find({ what: playing.what, chapters, duration, online: store.load().skipLookup !== false });
+    if (chapters && chapters.length && parts.intro && skips.fromChapters(chapters, duration).intro) return parts; // the file's own chapters are already right for it
+    const by = (store.getState().introShift || {})[shiftKey()] || 0;
+    const ear = heard.known(sid); // recognised by its sound: right for this very file
+    return { ...skips.shifted(parts, by), shift: by, ...(ear ? { intro: ear, heard: true } : {}) };
+  },
+  // The viewer pressed Skip intro this many seconds before it was due: their copy runs that much earlier. Kept for the show and release.
+  'skips:learn': ({ sid, shift }) => {
+    if (!playing || playing.sid !== sid || !(Math.abs(shift) <= 120) || !/^tt\d+/.test(shiftKey())) return;
+    const st = store.getState();
+    st.introShift = { ...(st.introShift || {}), [shiftKey()]: Math.round(shift * 10) / 10 };
+    store.saveState();
+  },
   close: async () => {
+    heard.stop();
     openCount++;
     trakt.stopped();
     playing = null;
-    if (blocker !== null) { powerSaveBlocker.stop(blocker); blocker = null; }
+    if (blocker !== null && !media.tileCount()) { powerSaveBlocker.stop(blocker); blocker = null; }
     await media.close();
+  },
+  // ---- the stream's link, and downloads ----
+  'stream:copy': (sid) => {
+    const { target } = nowPlaying(sid);
+    if (target.local) throw new Error('This is playing from your PC, so it has no link.');
+    clipboard.writeText(target.url);
+  },
+  downloads: () => { const seen = store.getState().progress; return downloads.all().map((x) => ({ ...x, seen: seen[x.ref.id] && { pos: seen[x.ref.id].pos, dur: seen[x.ref.id].dur, done: !!seen[x.ref.id].done } })); },
+  'download:add': async ({ sid, ref, meta, subs }) => {
+    const { target } = nowPlaying(sid);
+    if (ref.kind === 'live') throw new Error("Live channels can't be downloaded.");
+    if (target.local) throw new Error('This is already downloaded.');
+    const s = media.castable(sid);
+    const menu = s && s.menu;
+    // A menu of qualities: the best ordinary picture up to 1080p, with its sound.
+    let from = target;
+    if (menu) { const v = menu.variants.find((x) => !x.hdr && x.w < 2200) || menu.variants[0]; from = { ...target, parts: [v.url, menu.audio[0] && menu.audio[0].url].filter(Boolean) }; }
+    const listed = vod.offeredNow();
+    const cues = (await Promise.all(subs.filter((n) => n < KEPT_SUBS).map((n) => vod.loadSubs(n).then((c) => ({ ...listed[n], cues: c }), () => null)))).filter(Boolean);
+    return downloads.add(ref, meta, from, { hls: !!menu || !!(s && s.info.hls), cues, duration: s ? s.info.duration : 0 });
+  },
+  'download:do': ({ id, what }) => downloads.act(String(id), what),
+  'download:folder': async ({ id, choose } = {}) => {
+    if (id) { const p = downloads.pathOf(String(id)); if (p && fs.existsSync(p)) shell.showItemInFolder(p); return downloadDir(); }
+    if (choose) {
+      const r = await dialog.showOpenDialog(win, { title: 'Folder for downloads', defaultPath: downloadDir(), properties: ['openDirectory', 'createDirectory'] });
+      if (!r.canceled) store.save({ downloadDir: r.filePaths[0] });
+    }
+    return downloadDir();
+  },
+  // ---- playing on another device ----
+  'cast:look': () => cast.look((list, looking) => send('cast', { list, looking })),
+  'cast:connect': (id) => cast.connect(String(id), (s) => send('cast', s)),
+  'cast:play': (q) => { nowPlaying(q.sid); return cast.play(q, media, (s) => send('cast', s)); },
+  'cast:do': (q) => cast.act(q.do),
+  'cast:end': () => cast.end(),
+  'window:small': (o) => smallWindow(o),
+  // Multiview: each tile is its own stream. The single player is closed while it's on.
+  'multi:open': async (ref) => {
+    const target = vod.mine(ref.id) ? await vod.resolve(ref) : await catalog.resolve(ref);
+    if (target.pick) vod.setPick(ref, target.pick); // remembered, so it can be found again after the app restarts
+    openCount++;
+    if (playing) { trakt.stopped(); playing = null; }
+    const r = await media.openTile(ref, target);
+    if (blocker === null) blocker = powerSaveBlocker.start('prevent-display-sleep');
+    return r;
+  },
+  'multi:close': (sid) => media.closeTile(String(sid)),
+  // Picture in picture: one tile beside the main player, which carries on.
+  'pip:open': async (ref) => {
+    const target = vod.mine(ref.id) ? await vod.resolve(ref) : await catalog.resolve(ref);
+    if (target.pick) vod.setPick(ref, target.pick);
+    const r = await media.openTile(ref, target, true);
+    if (blocker === null) blocker = powerSaveBlocker.start('prevent-display-sleep');
+    return r;
+  },
+  'pip:close': async (sid) => {
+    await media.closeTile(String(sid));
+    if (blocker !== null && !playing && !media.tileCount()) { powerSaveBlocker.stop(blocker); blocker = null; }
+  },
+  'multi:end': async () => {
+    await media.closeTiles();
+    if (blocker !== null && !playing) { powerSaveBlocker.stop(blocker); blocker = null; }
+  },
+  // How many streams the provider allows at once, when its server says (the smallest, with several playlists).
+  'multi:limit': () => {
+    const max = Object.values(catalog.status().accounts || {}).map((a) => a.account && a.account.max).filter((n) => n > 0);
+    return max.length ? Math.min(...max) : null;
   },
   sports: async (ymd) => sports.day(ymd, store.load().leagues),
   // Looks for game channels added since the list was last loaded. Says whether there's anything new.
   'sports:fresh': async () => { const changed = catalog.liveAge() > catalog.LIVE_STALE && await catalog.freshen(); return { changed, at: catalog.liveAt() }; },
   'sports:networks': () => { const s = store.load(); return sports.networks([...s.leagues, ...s.sportsExtra]); },
   'sports:channels': (g) => sports.channelsFor(g),
+  'sports:teams': (id) => sports.teams(String(id)),
   'settings:save': (p) => {
     const { sources, addons: _a, vodMode, trakt: _t, ...rest } = p; // these have their own calls below
     store.save(rest);
@@ -333,7 +460,50 @@ const handlers = {
   }
 };
 
-const applyZoom = () => { if (win && !win.isDestroyed()) win.webContents.setZoomFactor(Math.min(2, Math.max(0.5, +store.load().zoom || 1))); };
+const applyZoom = () => { if (win && !win.isDestroyed()) win.webContents.setZoomFactor(small ? 1 : Math.min(2, Math.max(0.5, +store.load().zoom || 1))); };
+
+// The whole window shrinks into a corner and stays above every other program, so all the player does carries on in it.
+let small = null; // how the window was before
+async function smallWindow(o) {
+  if (!win || !!o === !!small) return;
+  if (o) {
+    const was = small = { full: win.isFullScreen(), max: win.isMaximized() };
+    if (was.full) await new Promise((ok) => { win.once('leave-full-screen', () => setTimeout(ok, 60)); setTimeout(ok, 1500); win.setFullScreen(false); });
+    if (win.isMaximized()) { was.max = true; win.unmaximize(); }
+    if (small !== was) return;
+    was.bounds = win.getBounds();
+    const shape = Math.min(2.6, Math.max(0.6, +o.w || 16 / 9));
+    win.setMinimumSize(256, 144);
+    win.setMaximizable(false);
+    win.setFullScreenable(false);
+    const kept = store.load().smallBox;
+    const area = screen.getDisplayMatching(kept || was.bounds).workArea;
+    const width = Math.min(area.width, kept ? kept.width : 480);
+    const height = Math.round(width / shape);
+    const x = kept ? kept.x : area.x + area.width - width - 24;
+    const y = kept ? kept.y + kept.height - height : area.y + area.height - height - 24;
+    win.setBounds({ width, height, x: Math.max(area.x, Math.min(x, area.x + area.width - width)), y: Math.max(area.y, Math.min(y, area.y + area.height - height)) });
+    was.width = width;
+    win.setAspectRatio(shape);
+    win.setAlwaysOnTop(true, 'screen-saver'); // above full-screen programs too
+    applyZoom();
+    return;
+  }
+  const was = small;
+  const box = win.getBounds();
+  if (Math.abs(box.width - was.width) < 9) box.width = was.width; // keeping the shape shaves off a pixel or two, which would add up
+  store.save({ smallBox: box });
+  small = null;
+  win.setAlwaysOnTop(false);
+  win.setAspectRatio(0);
+  win.setMaximizable(true);
+  win.setFullScreenable(true);
+  if (was.bounds) win.setBounds(was.bounds);
+  win.setMinimumSize(900, 600);
+  applyZoom();
+  if (was.max) win.maximize();
+  if (was.full) win.setFullScreen(true);
+}
 
 // Minimize, maximize and close only show while the pointer is along the top of the window.
 const buttons = (shown) => ({ color: '#00000000', symbolColor: shown ? '#d7dae0' : '#00000000', height: 40 });
@@ -351,6 +521,8 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) e.preventDefault(); }); // reloading itself is fine
   win.webContents.on('did-finish-load', applyZoom);
+  // Closing the small window pauses and brings the full one back, rather than ending the app.
+  win.on('close', (e) => { if (small && !quitting) { e.preventDefault(); send('window:small', { close: true }); } });
   win.on('minimize', () => send('minimized', true));
   win.on('enter-full-screen', () => send('fullscreen', true));
   win.on('leave-full-screen', () => send('fullscreen', false));
@@ -358,13 +530,11 @@ function createWindow() {
 }
 
 // In full screen, Windows can show the video directly and drop the page on top of it, so the controls
-// vanish while still being clickable. Plain composition avoids that, but real HDR needs the direct path,
-// so it stays available as a setting. This must be decided before the app is ready.
-function hdrWanted() {
-  try { return !!JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'settings.json'), 'utf8')).hdr; } catch { return false; }
-}
-if (!hdrWanted()) app.commandLine.appendSwitch('disable-direct-composition');
+// vanish while still being clickable. Without video overlays that can't happen. (Turning direct composition
+// off altogether also avoids it, but then only about half of a 60 fps stream's pictures reach the screen.)
 app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
+// Room to keep more of a film around the current moment, so skipping back and forth needs no new connection.
+app.commandLine.appendSwitch('mse-video-buffer-size-limit-mb', String(media.ROOM || 300));
 
 // Pages get no mouse events over areas that drag the window, so watch the pointer from here: it lights
 // up the drag strip and keeps the player's controls awake.
@@ -394,12 +564,20 @@ else {
   app.whenReady().then(async () => {
     await media.start();
     media.setSubs((d) => send('subs', d));
+    heard.setFile(store.file('heard.json'));
+    if (media.setTap) media.setTap((sid, from) => heard.tap(sid, from));
     for (const [name, fn] of Object.entries(handlers)) {
       ipcMain.handle(name, async (_e, arg) => {
         try { return await fn(arg); } catch (e) { return { __error: e.message || String(e) }; }
       });
     }
     vod.tidy();
+    if (media.castPlan) downloads.start({ // not on the TV, which has a player of its own in place of media.js
+      file: store.file('downloads.json'), subs: store.file('downloads'), dir: downloadDir, ffmpeg: media.ffmpegPath, redact: (t) => require('./playlist').redact(t),
+      again: (it) => (vod.mine(it.ref.id) ? vod.resolve(it.ref, it.pick) : catalog.resolve(it.ref)),
+      busy: () => !!(playing && !playing.target.addon && !playing.target.local) || media.tileCount() > 0,
+      tell: (l) => send('downloads', l)
+    });
     createWindow();
     watchCursor();
     catalog.init(() => send('status', { status: catalog.status(), counts: catalog.counts() }));
@@ -408,6 +586,6 @@ else {
     trakt.begin((d) => send('trakt', d));
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { trakt.stopped(); media.stopNow(); store.saveState(true); backup.autoSave(); });
+  app.on('before-quit', () => { quitting = true; downloads.stop(); cast.end(); trakt.stopped(); media.stopNow(); store.saveState(true); backup.autoSave(); });
 }
 module.exports = { restoreBackup }; // the TV build brings its own way of choosing a file

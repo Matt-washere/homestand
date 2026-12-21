@@ -1,28 +1,37 @@
 'use strict';
 // Pretend add-on for testing. Install http://127.0.0.1:8896/key=SECRET123/manifest.json
+// MOCK_MOVIE: another file to serve. MOCK_RATE: bytes a second for it. MOCK_ART: an image to use as every title's lettering. /drop cuts every connection.
 const http = require('http'); const fs = require('fs'); const path = require('path'); const { spawnSync } = require('child_process');
 const M = path.join(__dirname, 'media'); const PORT = +process.env.ADDON_PORT || 8896; const B = `http://127.0.0.1:${PORT}`;
 const note = path.join(require('os').tmpdir(), 'homestand-note.mp4');
 spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=navy:s=640x360:d=4', '-f', 'lavfi', '-i', 'anullsrc=r=48000', '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', note], { windowsHide: true });
-const log = []; let polls = 0;
+const open = new Set(); const log = []; let polls = 0;
 const poster = (n) => `http://127.0.0.1:8899/poster/${n}`;
 const films = Array.from({ length: 130 }, (_, i) => ({ id: `mk${i}`, type: 'movie', name: `Mock Film ${i}`, poster: poster(i), releaseInfo: '2020', imdbRating: '7.1', genres: [i % 2 ? 'Drama' : 'Comedy'] }));
 const show = { id: 'mkshow', type: 'series', name: 'Mock Show', poster: poster('s'), releaseInfo: '2021-', runtime: '2 min', description: 'A show for testing.', genres: ['Drama'],
   videos: [[0, 1, 2021], [1, 1, 2021], [1, 2, 2021], [1, 3, 2021], [2, 1, 2090]].map(([s, e, y]) => ({ id: `mkshow:${s}:${e}`, season: s, episode: e, name: `Part ${s}-${e}`, released: `${y}-01-01T00:00:00Z` })) };
 const extra = [{ name: 'genre', options: ['Comedy', 'Drama'] }, { name: 'skip' }, { name: 'search' }];
+if (process.env.MOCK_ART) for (const x of [...films, show]) x.logo = `${B}/art.png`;
 const manifest = { id: 'test.mock', version: '1.0.0', name: 'Mock Add-on', description: 'For testing', types: ['movie', 'series'], idPrefixes: ['mk'], resources: ['catalog', 'meta', { name: 'stream', types: ['movie', 'series'], idPrefixes: ['mk'] }, 'subtitles'],
   catalogs: [{ type: 'movie', id: 'films', name: 'Mock films', extra }, { type: 'series', id: 'shows', name: 'Mock shows', extra: [{ name: 'search' }] }, { type: 'movie', id: 'hidden', name: 'Hidden', extra: [{ name: 'lastVideosIds', isRequired: true }] }], behaviorHints: { configurable: true } };
 function file(req, res, p) {
   const size = fs.statSync(p).size; const m = (req.headers.range || '').match(/bytes=(\d+)-(\d*)/); const a = m ? +m[1] : 0; const b = m && m[2] ? Math.min(+m[2], size - 1) : size - 1;
-  res.writeHead(m ? 206 : 200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': b - a + 1, ...(m ? { 'Content-Range': `bytes ${a}-${b}/${size}` } : {}) });
-  fs.createReadStream(p, { start: a, end: b }).on('error', () => res.destroy()).pipe(res);
+  if (a >= size) { res.writeHead(416); return res.end(); }
+  res.writeHead(m ? 206 : 200, { 'Content-Type': p.endsWith('.png') ? 'image/png' : 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': b - a + 1, ...(m ? { 'Content-Range': `bytes ${a}-${b}/${size}` } : {}) });
+  const rate = +process.env.MOCK_RATE;
+  open.add(res);
+  res.on('close', () => open.delete(res));
+  const slow = new (require('stream').Transform)({ transform(d, _e, ok) { if (rate) setTimeout(() => ok(null, d), d.length / rate * 1000); else ok(null, d); } });
+  fs.createReadStream(p, { start: a, end: b }).on('error', () => res.destroy()).pipe(slow).pipe(res);
 }
 http.createServer((req, res) => {
   const p = decodeURIComponent(new URL(req.url, B).pathname); const json = (x) => { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(x)); };
   if (p === '/log') return json(log);
-  log.push(`${p}${req.headers['x-test'] ? ' x-test=' + req.headers['x-test'] : ''}`);
+  if (p === '/drop') { for (const r of open) r.destroy(); return json({ cut: open.size }); }
+  if (p === '/art.png') return file(req, res, process.env.MOCK_ART);
+  log.push(`${p}${req.headers.range ? ' ' + req.headers.range : ''}${req.headers['x-test'] ? ' x-test=' + req.headers['x-test'] : ''}`);
   if (p === '/notaddon/manifest.json') return json({ hello: 1 });
-  if (p === '/final/movie.mp4') return file(req, res, path.join(M, 'movie-h264.mp4'));
+  if (p === '/final/movie.mp4') return file(req, res, process.env.MOCK_MOVIE || path.join(M, 'movie-h264.mp4'));
   if (p === '/final/note.mp4') return file(req, res, note);
   if (p === '/s.srt') return res.end('1\r\n00:00:00,500 --> 00:00:30,000\r\n<font color="red">{\\an8}Hello from outside</font>\r\n\r\n2\r\n00:00:31,000 --> 00:01:50,000\r\nSecond line\r\n');
   // ---- a pretend account to import (run the app with HOMESTAND_IMPORT_API set to this server) ----

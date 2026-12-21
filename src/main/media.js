@@ -1,10 +1,13 @@
 'use strict';
 // Playback engine. ffmpeg reads the stream, repackages it as fragmented MP4 (re-encoding only what
 // the window can't decode) and serves it on 127.0.0.1 behind a random token. Only one stream is ever
-// open, so the app stays within a provider's connection limit.
+// open, so the app stays within a provider's connection limit. The exception is Multiview, where the person
+// chooses to watch up to four at once: those are "tiles", kept apart from the single stream, and opening
+// the single stream closes them all.
 const http = require('http');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const store = require('./store');
@@ -15,7 +18,10 @@ const TOKEN = crypto.randomBytes(16).toString('hex');
 let server = null;
 let port = 0;
 let cur = null;         // { sid, ref, url, userAgent, info, proc, seq }
+const tiles = new Map(); // Multiview: sid -> a session like cur, with tile: true
+const MAX_TILES = 4;
 let onSubs = () => {};
+let onTap = () => null; // a new run of ffmpeg for the single player: somewhere to send its sound, or null
 let encoder = null;
 let opening = 0;
 const known = new Map(); // live channel id -> stream info
@@ -88,9 +94,11 @@ function kill(proc) {
 const LIMIT = new Set(['429', '449', '458']);
 const httpCode = (err) => { const m = [...String(err || '').matchAll(/(?:HTTP error|Server returned) (\d{3}|[45]XX)/gi)]; const exact = m.find((x) => /^\d+$/.test(x[1])); return (exact || m[0] || [])[1] || ''; };
 const overLimit = (err) => LIMIT.has(httpCode(err));
-function explain(err, addon) {
+function explain(err, addon, tile, local) {
+  if (local) return "This download couldn't be opened. The file may have been moved, deleted or damaged.";
   const t = redact(err || '');
   const code = httpCode(err);
+  if (tile && !addon && LIMIT.has(code)) return `Your provider says too many streams are open on your account (error ${code}). Your plan may not allow this many at once: remove one, or stop other devices.`;
   if (addon) {
     if (LIMIT.has(code)) return `This source's service says too many streams are open on your account (error ${code}). Wait a minute, then try again.`;
     return code ? `This source failed with error ${code}. Its link may have expired. Try again, or choose another source.` : "This source couldn't be opened. Choose another one.";
@@ -106,7 +114,7 @@ function explain(err, addon) {
 function probe(s, live) {
   return new Promise((ok, bad) => {
     const args = ['-v', 'warning', ...inputArgs(s, false), ...(live ? ['-analyzeduration', '1500000', '-probesize', '3000000'] : []),
-      '-show_streams', '-show_format', '-of', 'json', s.url];
+      ...(live ? [] : ['-show_chapters']), '-show_streams', '-show_format', '-of', 'json', s.url];
     const p = spawn(tool('ffprobe'), args, { windowsHide: true });
     s.proc = p;
     let out = ''; let err = '';
@@ -118,7 +126,7 @@ function probe(s, live) {
       clearTimeout(t);
       let j = null;
       try { j = JSON.parse(out); } catch { /* handled below */ }
-      if (!j || !(j.streams || []).length) return bad(new Error(explain(err, s.addon)));
+      if (!j || !(j.streams || []).length) return bad(new Error(explain(err, s.addon, s.tile, s.local)));
       ok(j);
     });
   });
@@ -127,19 +135,18 @@ function probe(s, live) {
 const TEXT_SUBS = new Set(['subrip', 'ass', 'ssa', 'mov_text', 'webvtt', 'text']);
 const IMG_SUBS = new Set(['hdmv_pgs_subtitle', 'dvd_subtitle', 'dvb_subtitle']);
 
-async function open(ref, { url, userAgent, headers, addon }) {
-  const mine = ++opening;
-  const live = ref.kind === 'live';
-  await close();
-  const s = { sid: crypto.randomBytes(6).toString('hex'), ref, url, userAgent, headers, addon, live, seq: 0 };
-  cur = s;
+// Works out what a stream holds (s.info, and s.menu for an HLS menu). gone() says it's no longer wanted.
+async function prepare(s, gone) {
+  const { ref, url, addon, live } = s;
+  const superseded = () => new Error('superseded');
   // Going back to a channel we've already examined skips straight to playing it.
-  if (live && known.has(ref.id)) { s.info = known.get(ref.id); return reply(s); }
+  if (live && known.has(ref.id)) { s.info = known.get(ref.id); return; }
   if (!live && isHttp(url)) {
     let m = null;
-    try { m = await hls.openMaster(url, webHeaders(s), store.load().surround); }
-    catch (e) { if (mine !== opening) throw new Error('superseded'); if (e.status) { cur = null; throw new Error(explain(e.message, addon)); } }
-    if (mine !== opening) throw new Error('superseded');
+    // A Multiview tile always gets stereo sound, so pick the stereo version of a menu.
+    try { m = await hls.openMaster(url, webHeaders(s), store.load().surround && !s.tile); }
+    catch (e) { if (gone()) throw superseded(); if (e.status) throw new Error(explain(e.message, addon, s.tile)); }
+    if (gone()) throw superseded();
     if (m) {
       s.menu = m;
       s.info = {
@@ -148,18 +155,16 @@ async function open(ref, { url, userAgent, headers, addon }) {
         audio: m.audio.map((x, i) => ({ index: i, codec: '', ch: x.ch, lang: x.lang, title: m.audio.length > 1 ? x.title : '' })),
         subs: m.subs.map((x, i) => ({ index: i, lang: x.lang, title: x.title, forced: x.forced, type: 'text' }))
       };
-      return reply(s);
+      return;
     }
   }
-  let j;
-  try { j = await probe(s, live); }
-  catch (e) { if (mine !== opening) throw new Error('superseded'); cur = null; throw e; }
-  if (mine !== opening) throw new Error('superseded');
+  const j = await probe(s, live);
+  if (gone()) throw superseded();
   // Some providers answer with a short clip that says what's wrong. Playing it as a channel would ask for it over and over.
   if (live && /mp4/.test((j.format && j.format.format_name) || '') && +j.format.duration > 0 && +j.format.duration < 120) {
-    cur = null;
     throw new Error('Your provider sent a short message instead of this channel. That usually means too many streams are open on your account. Stop any other devices, wait a minute, then try again.');
   }
+  const rate = (r) => { const [a, b] = String(r || '').split('/'); const f = +a / (+b || 1); return f > 5 && f < 250 ? Math.round(f * 100) / 100 : 0; };
   const tag = (x, k) => (x.tags && (x.tags[k] || x.tags[k.toUpperCase()])) || '';
   const v = j.streams.find((x) => x.codec_type === 'video' && !(x.disposition && x.disposition.attached_pic));
   const auds = j.streams.filter((x) => x.codec_type === 'audio' && x.codec_name);
@@ -168,24 +173,79 @@ async function open(ref, { url, userAgent, headers, addon }) {
     video: v && {
       codec: v.codec_name, w: v.width, h: v.height, index: v.index, pix: v.pix_fmt || '',
       interlaced: /^(tt|bb|tb|bt)$/.test(v.field_order || ''),
-      hdr: /smpte2084|arib-std-b67/.test(v.color_transfer || '')
+      hdr: /smpte2084|arib-std-b67/.test(v.color_transfer || ''),
+      fps: rate(v.avg_frame_rate) || rate(v.r_frame_rate)
     },
     audio: auds.map((x) => ({ index: x.index, codec: x.codec_name, ch: x.channels || 2, lang: tag(x, 'language'), title: tag(x, 'title') })),
     subs: subs.map((x, n) => ({ index: x.index, n, codec: x.codec_name, lang: tag(x, 'language'), title: tag(x, 'title'), forced: !!(x.disposition && x.disposition.forced), type: TEXT_SUBS.has(x.codec_name) ? 'text' : IMG_SUBS.has(x.codec_name) ? 'image' : '' })).filter((x) => x.type),
     duration: live ? 0 : +(j.format && j.format.duration) || 0,
-    hls: /hls/.test((j.format && j.format.format_name) || '')
+    hls: /hls/.test((j.format && j.format.format_name) || ''),
+    chapters: (j.chapters || []).map((c) => ({ s: +c.start_time || 0, e: +c.end_time || 0, title: tag(c, 'title') })).filter((c) => c.title)
   };
   if (live) known.set(ref.id, s.info);
+}
+const session = (ref, { url, userAgent, headers, addon, local }) => ({ sid: crypto.randomBytes(6).toString('hex'), ref, url, userAgent, headers, addon, local: !!local, live: ref.kind === 'live', seq: 0 });
+
+async function open(ref, target) {
+  const mine = ++opening;
+  await Promise.all([close(), closeTiles(true)]); // one stream at a time outside Multiview, besides a picture in picture
+  const s = session(ref, target);
+  cur = s;
+  try { await prepare(s, () => mine !== opening); }
+  catch (e) { if (mine !== opening) throw new Error('superseded'); if (cur === s) cur = null; throw e; }
+  if (mine !== opening) throw new Error('superseded');
   return reply(s);
 }
-const webHeaders = (s) => ({ 'User-Agent': s.userAgent, ...s.headers });
-const reply = (s) => ({ sid: s.sid, live: s.live, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
 
+// ---- Multiview: up to four tiles at once, each with its own ffmpeg ----
+async function openTile(ref, target, pip) {
+  if (!pip) {
+    opening++; // the single player is off while Multiview is on
+    await close();
+  }
+  if (tiles.size >= MAX_TILES) throw new Error('Four is the most at once.');
+  const s = { ...session(ref, target), tile: true, pip: !!pip };
+  tiles.set(s.sid, s);
+  try { await prepare(s, () => tiles.get(s.sid) !== s); }
+  catch (e) { if (tiles.get(s.sid) === s) tiles.delete(s.sid); kill(s.proc); throw e; }
+  if (tiles.get(s.sid) !== s) throw new Error('superseded');
+  return reply(s);
+}
+async function closeTile(sid) {
+  const s = tiles.get(sid);
+  tiles.delete(sid);
+  if (s) await kill(s.proc);
+}
+async function closeTiles(keepPip) {
+  const all = [...tiles.values()].filter((s) => !(keepPip && s.pip));
+  for (const s of all) tiles.delete(s.sid);
+  await Promise.all(all.map((s) => kill(s.proc)));
+}
+const tileCount = () => tiles.size;
+const webHeaders = (s) => ({ 'User-Agent': s.userAgent, ...s.headers });
+// Memory for video that's loaded and not being shown, in MB: more on PCs that have plenty.
+const ROOM = os.totalmem() > 15e9 ? 900 : os.totalmem() > 7.5e9 ? 500 : 300;
+// fill: whether a second short download is fine. A playlist provider may count it as another stream, so only with add-ons.
+const reply = (s) => ({ sid: s.sid, live: s.live, room: ROOM, local: s.local, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
+
+// Tiles: pictures up to 1080p are passed through as they are; anything that has to be re-encoded becomes 720p.
+const TILE_COPY = 1080;
+const TILE_ENCODE = 1080;
+const TILE_CPU = 720; // without a graphics card to do it
+// The best version of a menu that's no bigger than a tile needs, else the smallest.
+function tilePick(variants) {
+  const tall = (v) => v.h || Math.round(v.w * 9 / 16);
+  const fit = variants.filter((v) => tall(v) && tall(v) <= TILE_COPY && !v.hdr);
+  if (fit.length) return fit.reduce((a, b) => (b.bandwidth > a.bandwidth ? b : a));
+  const known = variants.filter((v) => tall(v));
+  return known.length ? known.reduce((a, b) => (tall(b) < tall(a) ? b : a)) : null;
+}
 function buildArgs(s, o) {
   const { info, live, menu } = s;
-  const pick = menu && (menu.variants[o.quality] || menu.variants[0]);
+  const pick = menu && (menu.variants[o.quality] || (s.tile && tilePick(menu.variants)) || menu.variants[0]);
   // Streams are named by ffmpeg's "input:stream"; a menu pick has its sound in a second input.
-  const v = pick ? { codec: pick.codec, pix: pick.ten ? 'yuv420p10le' : 'yuv420p', hdr: pick.hdr, interlaced: false, index: 'v:0' } : info.video;
+  const v = pick ? { codec: pick.codec, pix: pick.ten ? 'yuv420p10le' : 'yuv420p', hdr: pick.hdr, interlaced: false, index: 'v:0', h: pick.h } : info.video;
+  const big = !!(s.tile && v && v.h > TILE_COPY); // a tile is a quarter of the screen at most: 4K is wasted on it
   const sound = menu && (menu.audio[o.audio] || menu.audio[0]);
   const sub = menu ? null : info.subs.find((x) => x.index === o.sub);
   const burn = sub && sub.type === 'image';
@@ -193,47 +253,61 @@ function buildArgs(s, o) {
   const a = ['-hide_banner', '-loglevel', 'warning', '-nostdin', ...(convert && hasPlacebo() ? ['-init_hw_device', 'vulkan'] : []), ...(menu ? [] : inputArgs(s, live))];
   if (convert && !menu) a.push('-hwaccel', 'd3d11va');
   if (live) a.push('-fflags', '+genpts+discardcorrupt', '-analyzeduration', '1000000', '-probesize', '2000000');
+  let zero = [];
   const from = o.start > 0 ? ['-ss', o.start.toFixed(3)] : [];
   if (menu) {
     // Both inputs run on the stream's own shared clock, so zeroing each separately would break lip sync.
     a.push('-copyts');
+    if (o.zero) zero = ['-output_ts_offset', (-o.start).toFixed(3)];
     for (const url of [pick.url, sound && sound.url].filter(Boolean)) {
       if (convert && url === pick.url) a.push('-hwaccel', 'd3d11va');
       a.push('-user_agent', s.userAgent, ...extraHeaders(s), '-rw_timeout', '15000000', '-seg_max_retry', '4', '-analyzeduration', '1000000', '-probesize', '2000000', ...from, '-i', url);
     }
   } else {
-    if (!live) a.push('-copyts', '-start_at_zero', ...from);
+    // After a jump the file's contents are already known, so ffmpeg needn't study it again before sending.
+    if (!live && from.length && !burn && isHttp(s.url)) a.push('-analyzeduration', '1000000', '-probesize', '3000000');
+    if (!live && !o.zero) a.push('-copyts', '-start_at_zero');
+    if (!live) a.push(...from);
+    if (o.fill) a.push('-t', (o.fill.end - o.start + 0.5).toFixed(3));
     a.push('-i', s.url);
   }
 
   if (v) {
     const okCopy = { h264: !/10|422|444/.test(v.pix), hevc: o.hevc, av1: true, vp9: true }[v.codec];
-    if (okCopy && !burn && !v.interlaced && !o.tc && !convert) {
+    if (okCopy && !burn && !v.interlaced && !o.tc && !convert && !big) {
       a.push('-map', `0:${v.index}`, '-c:v', 'copy');
       if (v.codec === 'hevc') a.push('-tag:v', 'hvc1');
     } else {
       const f = [];
-      if (v.interlaced) f.push('bwdif=mode=send_field:deint=interlaced');
+      // Each field is its own moment: one picture per field gives the full 60 a second. A tile the processor has to encode gets half.
+      if (v.interlaced) f.push(`bwdif=mode=${s.tile && s.cpu ? 'send_frame' : 'send_field'}:deint=interlaced`);
       // The small gamma lift matches studio-made SDR versions of the same scenes.
       if (v.hdr && hasPlacebo()) f.push('libplacebo=tonemapping=bt.2390:gamut_mode=perceptual:gamma=1.06:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p');
       else if (v.hdr) f.push('zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv');
+      if (s.tile) f.push(`scale=-2:'min(${s.cpu ? TILE_CPU : TILE_ENCODE},ih)'`); // a tile that has to be re-encoded is made smaller first
       f.push('format=yuv420p');
       if (burn) a.push('-filter_complex', `[0:${v.index}]${f.join(',')}[v];[v][0:${sub.index}]overlay[o]`, '-map', '[o]');
       else a.push('-map', `0:${v.index}`, '-vf', f.join(','));
-      a.push(...encoderArgs(), '-g', '60', '-bf', '0');
+      a.push(...(s.cpu ? ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '22'] : encoderArgs()), '-g', '60', '-bf', '0');
     }
+    // Filling in behind: stop exactly where the pictures already loaded begin. One too many would knock those out.
+    if (o.fill) a.push('-bsf:v', `noise=drop=gte(pts*tb\\,${(o.fill.pts - 0.002).toFixed(4)})+gte(dts*tb\\,${(o.fill.dts - 0.002).toFixed(4)})`);
   }
   const au = menu ? { ch: sound ? sound.ch : 2 } : info.audio.find((x) => x.index === o.audio) || info.audio[0];
   if (au) {
-    const ch = store.load().surround ? Math.min(au.ch, 6) : Math.min(au.ch, 2);
-    a.push('-map', !menu ? `0:${au.index}` : sound ? '1:a:0' : '0:a:0?', '-c:a', 'aac', '-ac', String(ch), '-ar', '48000', '-b:a', ch > 2 ? '448k' : '224k');
+    // Tiles get plain stereo: only one is heard at a time, and it keeps the work for the silent ones small.
+    const ch = store.load().surround && !s.tile ? Math.min(au.ch, 6) : Math.min(au.ch, 2);
+    a.push('-map', !menu ? `0:${au.index}` : sound ? '1:a:0' : '0:a:0?', '-c:a', 'aac', '-ac', String(ch), '-ar', '48000', '-b:a', ch > 2 ? '448k' : s.tile ? '128k' : '224k');
     if (live) a.push('-af', 'aresample=async=1000');
   }
-  a.push('-max_muxing_queue_size', '4096', '-movflags', '+empty_moov+default_base_moof+frag_discont+negative_cts_offsets',
+  a.push(...zero, '-max_muxing_queue_size', '4096', '-movflags', '+empty_moov+default_base_moof+frag_discont+negative_cts_offsets' + (live ? '' : '+frag_keyframe'),
     '-frag_duration', '400000', '-flush_packets', '1', '-f', 'mp4', 'pipe:1');
   const text = sub && sub.type === 'text';
   if (text) a.push('-map', `0:${sub.index}`, '-c:s', 'webvtt', '-flush_packets', '1', '-f', 'webvtt', 'pipe:3');
-  return { args: a, text };
+  // A small mono copy of the start of an episode's sound, for recognising its intro (heard.js).
+  const listen = o.listen > 0 && !!au;
+  if (listen) a.push('-map', !menu ? `0:${au.index}` : sound ? '1:a:0' : '0:a:0?', '-vn', '-ac', '1', '-ar', '11025', '-c:a', 'pcm_s16le', '-t', String(Math.round(o.listen)), '-f', 's16le', 'pipe:4');
+  return { args: a, text, listen };
 }
 
 // WebVTT blocks -> [{ s, e, t }]
@@ -268,16 +342,20 @@ async function serve(req, res) {
   const u = new URL(req.url, 'http://x');
   const [, tok, sid, clip] = u.pathname.split('/');
   if (tok === TOKEN && sid === 'trailer') return trailerPage(clip, res);
-  const s = cur;
-  if (tok !== TOKEN || !s || s.sid !== sid || !s.info) { res.writeHead(404); return res.end(); }
+  const s = cur && cur.sid === sid ? cur : tiles.get(sid);
+  if (tok !== TOKEN || !s || !s.info) { res.writeHead(404); return res.end(); }
   const q = u.searchParams;
-  const seq = ++s.seq;
-  await kill(s.proc);
-  if (cur !== s || seq !== s.seq || res.destroyed) { res.writeHead(409); return res.end(); }
+  const fill = q.get('fill') === '1';
+  const seq = fill ? s.seq : ++s.seq;
+  if (!fill) { kill(s.filler); await kill(s.proc); }
+  if ((cur !== s && tiles.get(s.sid) !== s) || seq !== s.seq || res.destroyed) { res.writeHead(409); return res.end(); }
   const num = (k) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : -1);
-  const { args, text } = buildArgs(s, { start: Math.max(0, num('start')), audio: num('audio'), sub: num('sub'), quality: num('quality'), tc: q.get('tc') === '1', sdr: q.get('sdr') === '1', hevc: q.get('hevc') === '1' });
-  const p = spawn(tool('ffmpeg'), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', text ? 'pipe' : 'ignore'] });
-  s.proc = p;
+  const start = Math.max(0, num('start'));
+  const ear = !s.tile && !s.live && !fill ? onTap(s.sid, start) : null;
+  const { args, text, listen } = buildArgs(s, { start, audio: num('audio'), sub: num('sub'), quality: num('quality'), tc: q.get('tc') === '1', sdr: q.get('sdr') === '1', hevc: q.get('hevc') === '1', listen: ear ? ear.seconds : 0, fill: fill && { end: num('end'), pts: num('pts'), dts: num('dts') } });
+  const p = spawn(tool('ffmpeg'), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', text ? 'pipe' : 'ignore', listen ? 'pipe' : 'ignore'] });
+  if (listen) { p.stdio[4].on('data', (d) => ear.write(d)); p.stdio[4].on('end', () => ear.end()); p.stdio[4].on('error', () => {}); }
+  if (fill) s.filler = p; else s.proc = p;
   let err = '';
   let sent = false;
   const cors = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
@@ -291,7 +369,9 @@ async function serve(req, res) {
   });
   p.on('close', (code) => {
     if (code && err && process.env.HOMESTAND_DEBUG) console.error(redact(err));
-    if (!sent && !res.headersSent) { known.delete(s.ref.id); res.writeHead(overLimit(err) ? 429 : 502, cors); res.end(explain(err, s.addon)); }
+    // Graphics cards allow only so many encoders at once; a tile that can't get one is encoded by the processor.
+    if (!sent && s.tile && !s.cpu && encoder && args.includes(encoder[0]) && /nvenc|amf|qsv|EncodeSession|encoder|device/i.test(err)) s.cpu = true;
+    if (!sent && !res.headersSent) { known.delete(s.ref.id); res.writeHead(overLimit(err) ? 429 : 502, cors); res.end(explain(err, s.addon, s.tile, s.local)); }
     else res.end();
   });
   if (text) {
@@ -315,11 +395,67 @@ async function subtitle({ sid, index }) {
   try { return await hls.loadSubtitles(t.url, webHeaders(s)); } catch { throw new Error("Those subtitles couldn't be loaded."); }
 }
 
+// ---- for another device in the house (cast.js) ----
+// Such a device plays from nought, so it has to be known exactly where in the video that is. A picture that's passed on
+// untouched can only start at one of its full pictures: find the one before the moment asked for.
+function fullPictureBefore(s, at) {
+  return new Promise((ok) => {
+    const p = spawn(tool('ffprobe'), ['-v', 'error', ...inputArgs(s, false), '-select_streams', String(s.info.video.index), '-read_intervals', `${at.toFixed(3)}%+#1`, '-show_entries', 'packet=pts_time:format=start_time', '-of', 'json', s.url], { windowsHide: true });
+    s.proc = p;
+    let out = '';
+    const t = setTimeout(() => p.kill('SIGKILL'), 15000);
+    p.stdout.on('data', (d) => { out += d; });
+    p.on('error', () => ok(null));
+    p.on('close', () => {
+      clearTimeout(t);
+      try { const j = JSON.parse(out); const k = +j.packets[0].pts_time - (+(j.format && j.format.start_time) || 0); ok(Number.isFinite(k) && k <= at + 1 ? Math.max(0, k) : null); } catch { ok(null); }
+    });
+  });
+}
+const castable = (sid) => (cur && cur.sid === sid && cur.info ? cur : null);
+// What to ask ffmpeg for. can: whether the device is known to take more than ordinary H.264.
+async function castPlan(sid, { at, audio, sub, quality, can, force }) {
+  const s = castable(sid);
+  if (!s) throw new Error('superseded');
+  s.seq++;
+  await Promise.all([kill(s.filler), kill(s.proc)]);
+  const v = s.menu ? s.menu.variants[quality] || s.menu.variants[0] : s.info.video;
+  const plain = !v || v.codec === 'h264' || (can && ['hevc', 'vp9', 'av1'].includes(v.codec));
+  const tc = !!force || !plain || !!(v && v.hdr && !can);
+  const o = { start: s.live ? 0 : Math.max(0, at || 0), audio, sub, quality, tc, sdr: tc, hevc: true, zero: !s.live, listen: 0 };
+  const untouched = !tc && v && !v.interlaced && !(sub >= 0);
+  if (untouched && !s.live && !s.menu && o.start > 0) { const k = await fullPictureBefore(s, o.start); if (k !== null) o.start = k; else o.tc = o.sdr = true; }
+  if (castable(sid) !== s) throw new Error('superseded');
+  return { o, live: s.live, duration: s.info.duration, copied: !o.tc };
+}
+async function castServe(sid, o, req, res) {
+  const s = castable(sid);
+  if (!s) { res.writeHead(404); return res.end(); }
+  const head = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store', 'Content-Type': 'video/mp4', 'Accept-Ranges': 'none' };
+  if (req.method === 'HEAD') { res.writeHead(200, head); return res.end(); }
+  const seq = ++s.seq;
+  await Promise.all([kill(s.filler), kill(s.proc)]);
+  if (castable(sid) !== s || seq !== s.seq || res.destroyed) { res.writeHead(409); return res.end(); }
+  const { args } = buildArgs(s, o);
+  const p = spawn(tool('ffmpeg'), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  s.proc = p;
+  let err = '';
+  p.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+  p.on('error', () => { if (!res.headersSent) { res.writeHead(500); res.end(); } });
+  p.stdout.once('data', (d) => { res.writeHead(200, head); res.write(d); p.stdout.pipe(res); });
+  p.on('close', (code) => { if (code && err && process.env.HOMESTAND_DEBUG) console.error(redact(err)); if (!res.headersSent) res.writeHead(502, head); res.end(); });
+  res.on('close', () => p.kill('SIGKILL'));
+}
+
 async function close() {
   const s = cur;
   cur = null;
-  if (s) await kill(s.proc);
+  if (s) await Promise.all([kill(s.filler), kill(s.proc)]);
 }
-function stopNow() { if (cur && cur.proc) cur.proc.kill('SIGKILL'); cur = null; }
+function stopNow() {
+  for (const s of [cur, ...tiles.values()]) for (const p of [s && s.proc, s && s.filler]) if (p) p.kill('SIGKILL');
+  cur = null;
+  tiles.clear();
+}
 
-module.exports = { trailer, embed, explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, setSubs: (f) => { onSubs = f; } };
+module.exports = { castPlan, castServe, castable, ROOM, trailer, embed, explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, openTile, closeTile, closeTiles, tileCount, tilePick, setSubs: (f) => { onSubs = f; }, setTap: (f) => { onTap = f; }, ffmpegPath: () => tool('ffmpeg') };

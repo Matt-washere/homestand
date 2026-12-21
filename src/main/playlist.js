@@ -19,6 +19,26 @@ function redact(s) {
     .replace(/(https?:\/\/[^/\s]+)\/\S*/gi, '$1/…');
 }
 
+// A download may take as long as it likes while data keeps coming, but one that goes quiet is given up on.
+// Otherwise a connection lost while a TV slept would be waited for forever, and nothing would be refreshed again.
+let QUIET = 45000;
+function lively(res, url, ctl) {
+  if (!res.body) return res;
+  const rd = res.body.getReader();
+  const body = new ReadableStream({
+    async pull(c) {
+      let timer;
+      const quiet = new Promise((_, bad) => { timer = setTimeout(() => bad(new Error(`${redact(url)} stopped sending partway through`)), QUIET); });
+      try {
+        const { done, value } = await Promise.race([rd.read(), quiet]);
+        if (done) c.close(); else c.enqueue(value);
+      } catch (e) { ctl.abort(); c.error(e); } finally { clearTimeout(timer); }
+    },
+    cancel() { ctl.abort(); }
+  });
+  return new Response(body, { status: res.status, headers: res.headers });
+}
+
 async function request(url, src, timeout = 60000) {
   let res;
   // The timer only covers connecting; big playlists are allowed to take a while to download.
@@ -30,7 +50,7 @@ async function request(url, src, timeout = 60000) {
     throw new Error(`Couldn't reach ${redact(url)} (${why})`);
   } finally { clearTimeout(timer); }
   if (!res.ok) throw Object.assign(new Error(`${redact(url)} answered with error ${res.status}`), { status: res.status });
-  return res;
+  return lively(res, url, ctl);
 }
 
 // Text chunks from a response, un-gzipping when the body itself is a .gz file.
@@ -317,6 +337,7 @@ async function xtreamEpisodes(src, seriesId, xid) {
 const loadSource = (src, cb) => (src.type === 'xtream' ? loadXtream(src, cb) : loadM3U(src, cb));
 
 module.exports = {
+  setQuiet: (ms) => { QUIET = ms; }, // for tests
   loadSource, loadM3U, loadXtream, xtreamUrl, xtreamMovieInfo, xtreamEpisodes,
   nextPage, parseExtinf, classify, splitYear, request, textChunks, redact, EPISODE, DEFAULT_UA
 };

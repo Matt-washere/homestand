@@ -1,7 +1,7 @@
 {
   "name": "homestand",
   "productName": "Homestand",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "A Windows player for your own IPTV playlist: live TV, guide, sports, movies and shows in one app. No media included.",
   "main": "src/main/main.js",
   "private": true,
@@ -11,12 +11,14 @@
     "test": "node --test test/unit.test.js",
     "test:live": "node --test test/live.test.js",
     "mock": "node test/mock-provider.js",
-    "dist": "electron-builder --win --publish never"
+    "dist": "electron-builder --win --publish never",
+    "dist:mine": "electron-builder --win --publish never --config electron-builder.mine.js"
   },
   "build": {
     "appId": "local.marquee.player",
     "files": [
       "src/**/*",
+      "!src/renderer/now.*",
       "build/icon.png",
       "LICENSE",
       "THIRD-PARTY.md",

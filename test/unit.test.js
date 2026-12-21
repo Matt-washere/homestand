@@ -197,3 +197,76 @@ test('the Sports page lists only channels for the sports chosen', () => {
     for (const k of Object.values(sports.NETWORKS).flatMap((v) => v.split(' '))) assert.ok(sports.LEAGUES[k] || sports.EXTRAS[k], k);
   } finally { [catalog.live, catalog.card] = was; }
 });
+test('Multiview tiles: big pictures and interlaced ones are made smaller, sound is stereo, menus pick a picture no bigger than 1080p', () => {
+  const base = { live: true, url: 'http://h/1.ts', userAgent: 'x', info: { hls: false, subs: [], audio: [{ index: 1, ch: 6 }] } };
+  const o = { start: 0, audio: -1, sub: -1, quality: -1 };
+  const vid = (x) => ({ codec: 'h264', pix: 'yuv420p', w: 1920, h: 1080, index: 0, interlaced: false, ...x });
+  const args = (s) => media.buildArgs(s, o).args.join(' ');
+  const hd = args({ ...base, tile: true, info: { ...base.info, video: vid() } });
+  assert.match(hd, /-c:v copy/); assert.match(hd, /-ac 2 .*-b:a 128k/);
+  assert.match(args({ ...base, info: { ...base.info, video: vid() } }), /-b:a 224k/); // the single player is unchanged
+  const uhd = args({ ...base, tile: true, cpu: true, info: { ...base.info, video: vid({ w: 3840, h: 2160 }) } });
+  assert.doesNotMatch(uhd, /-c:v copy/); assert.match(uhd, /scale=-2:'min\(720,ih\)'/);
+  const i = args({ ...base, tile: true, cpu: true, info: { ...base.info, video: vid({ interlaced: true }) } });
+  assert.match(i, /bwdif=mode=send_frame/); assert.match(i, /libx264/);
+  const v = [{ w: 3840, h: 2160, bandwidth: 20e6 }, { w: 1920, h: 1080, bandwidth: 8e6 }, { w: 1920, h: 1080, bandwidth: 9e6, hdr: true }, { w: 1280, h: 720, bandwidth: 4e6 }];
+  assert.equal(media.tilePick(v), v[1]);
+  assert.equal(media.tilePick([v[0]]), v[0]); // nothing small enough: the smallest there is
+  assert.match(media.explain('HTTP error 458', false, true), /not allow this many at once/);
+});
+test('a download that goes quiet is given up on, and one that is only slow is not', async () => {
+  const body = '#EXTM3U\n#EXTINF:-1 group-title="US",One\nhttp://x/live/a/b/1.ts\n';
+  const srv = require('http').createServer((req, res) => {
+    res.write(body);
+    if (req.url === '/stall') return; // never says another word
+    let n = 0; const t = setInterval(() => { if (++n > 4) { clearInterval(t); res.end(); } else res.write(`#EXTINF:-1 group-title="US",Ch ${n}\nhttp://x/live/a/b/${n + 1}.ts\n`); }, 120);
+  });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const at = (p) => ({ id: 's', type: 'm3u', name: 't', urls: [{ url: `http://127.0.0.1:${srv.address().port}${p}`, kind: 'live' }] });
+  pl.setQuiet(300);
+  try {
+    assert.equal((await pl.loadSource(at('/slow'), () => {})).live.length, 5);
+    const r = await pl.loadSource(at('/stall'), () => {}).then((c) => c.warning || 'no error', (e) => e.message);
+    assert.match(r, /stopped sending/);
+  } finally { pl.setQuiet(45000); srv.closeAllConnections(); srv.close(); }
+});
+
+// ---- downloads and casting ----
+test('download file names are safe on Windows', () => {
+  const { fileName, kindOf } = require('../src/main/downloads');
+  assert.equal(fileName('Who? What: "A/B"', 'S1 E2 · Go'), 'Who What A B - S1 E2 · Go');
+  assert.equal(fileName('CON', ''), 'Video CON');
+  assert.equal(fileName('..\\..\\x', ''), '.. .. x');
+  assert.equal(fileName('Wait...', ''), 'Wait');
+  assert.equal(kindOf('http://x/a?b', 'Film.1080p.MKV'), 'mkv');
+  assert.equal(kindOf('http://x/evil.exe'), '');
+});
+test('cast messages survive being packed and unpacked', () => {
+  const { pack, unpack } = require('../src/main/cast');
+  const body = { type: 'LOAD', title: 'Pokémon', long: 'x'.repeat(5000) };
+  const b = pack('sender-0', 'receiver-0', 'urn:x', body);
+  assert.equal(b.readUInt32BE(0), b.length - 4);
+  assert.deepEqual(unpack(b.subarray(4)), { from: 'sender-0', to: 'receiver-0', ns: 'urn:x', body });
+});
+test('cast devices are read from an mDNS answer, speakers left out', () => {
+  const { records, devicesIn, SERVICE } = require('../src/main/cast');
+  const name = (n) => Buffer.concat([...n.split('.').map((p) => Buffer.concat([Buffer.from([Buffer.byteLength(p)]), Buffer.from(p)])), Buffer.from([0])]);
+  const rec = (n, type, data) => { const h = Buffer.alloc(10); h.writeUInt16BE(type, 0); h.writeUInt16BE(1, 2); h.writeUInt16BE(data.length, 8); return Buffer.concat([name(n), h, data]); };
+  const txt = (o) => Buffer.concat(Object.entries(o).map(([k, v]) => { const s = Buffer.from(`${k}=${v}`); return Buffer.concat([Buffer.from([s.length]), s]); }));
+  const answer = (o) => { const n = 'abc.' + SERVICE; const h = Buffer.alloc(12); h.writeUInt16BE(4, 6); return Buffer.concat([h, rec(SERVICE, 12, name(n)), rec(n, 33, Buffer.concat([Buffer.from([0, 0, 0, 0, 0x1f, 0x49]), name('tv.local')])), rec(n, 16, txt(o)), rec('tv.local', 1, Buffer.from([10, 0, 0, 7]))]); };
+  assert.deepEqual(devicesIn(records(answer({ id: 'z', fn: 'Living Room', md: 'SHIELD', ca: 5 })), '1.1.1.1'), [{ id: 'z', name: 'Living Room', model: 'SHIELD', host: '10.0.0.7', port: 8009 }]);
+  assert.deepEqual(devicesIn(records(answer({ id: 'z', fn: 'Speaker', ca: 4 })), '1.1.1.1'), []);
+  assert.throws(() => records(answer({ id: 'z' }).subarray(0, 60)));
+});
+test('cast subtitles are shifted to where the video starts', () => {
+  const { vtt } = require('../src/main/cast');
+  assert.equal(vtt([{ s: 1, e: 2, t: 'gone' }, { s: 99, e: 101.5, t: 'a --> b\n\nc' }, { s: 3700, e: 3701, t: 'late' }], 100), 'WEBVTT\n\n00:00:00.000 --> 00:00:01.500\na → b\nc\n\n01:00:00.000 --> 01:00:01.000\nlate\n');
+});
+test('black bars are found, and dark pictures say nothing', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '../src/renderer/picture.js'), 'utf8');
+  const blackEdges = new Function(src + ';return blackEdges')();
+  const pic = (w, h, lit) => { const p = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (lit(x, y)) p.fill(200, (y * w + x) * 4, (y * w + x) * 4 + 3); return p; };
+  assert.deepEqual(blackEdges(pic(160, 90, (x) => x >= 20 && x < 140), 160, 90), { l: 20, t: 0, r: 20, b: 0 });
+  assert.deepEqual(blackEdges(pic(160, 90, () => true), 160, 90), { l: 0, t: 0, r: 0, b: 0 });
+  assert.equal(blackEdges(pic(160, 90, (x, y) => x < 10 && y < 10), 160, 90), null);
+});

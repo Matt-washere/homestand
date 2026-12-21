@@ -1,10 +1,11 @@
 'use strict';
 const { contextBridge, ipcRenderer } = require('electron');
 const CALLS = ['boot', 'list', 'cats', 'search', 'byIds', 'guide', 'details', 'home', 'fav', 'progress', 'hide', 'watched', 'library', 'facets', 'peek', 'restart', 'area', 'places', 'sports:networks',
-  'open', 'close', 'subtitle', 'sports', 'sports:channels', 'sports:fresh', 'settings:save', 'source:save', 'source:remove', 'refresh', 'fullscreen', 'pickFfmpeg',
-  'vod:mode', 'vod:catalogs', 'vod:browse', 'vod:search', 'vod:suggest', 'vod:streamers', 'vod:streams', 'vod:web', 'addon:add', 'addon:remove', 'addon:move', 'addon:configure', 'subs:find', 'subs:load', 'vod:trailer', 'vod:trailer:web', 'vod:because', 'used', 'rate', 'import:start', 'import:open', 'import:wait', 'import:run', 'import:cancel',
-  'backup:info', 'backup:save', 'backup:folder', 'backup:open', 'backup:restore', 'trakt:keys', 'trakt:start', 'trakt:wait', 'trakt:cancel', 'trakt:off', 'trakt:sync', 'trakt:site'];
-const EVENTS = ['status', 'subs', 'fullscreen', 'cursor', 'minimized', 'import', 'trakt'];
+  'open', 'close', 'subtitle', 'sports', 'sports:channels', 'sports:fresh', 'sports:teams', 'settings:save', 'source:save', 'source:remove', 'refresh', 'fullscreen', 'pickFfmpeg',
+  'vod:mode', 'vod:catalogs', 'vod:browse', 'vod:search', 'vod:suggest', 'vod:streamers', 'vod:streams', 'vod:web', 'addon:add', 'addon:remove', 'addon:move', 'addon:configure', 'subs:find', 'subs:load', 'skips', 'skips:learn', 'vod:trailer', 'vod:trailer:web', 'vod:because', 'used', 'rate', 'import:start', 'import:open', 'import:wait', 'import:run', 'import:cancel',
+  'backup:info', 'backup:save', 'backup:folder', 'backup:open', 'backup:restore', 'trakt:keys', 'trakt:start', 'trakt:wait', 'trakt:cancel', 'trakt:off', 'trakt:sync', 'trakt:site', 'multi:open', 'multi:close', 'multi:end', 'multi:limit', 'pip:open', 'pip:close',
+  'window:small', 'stream:copy', 'downloads', 'download:add', 'download:do', 'download:folder', 'cast:look', 'cast:connect', 'cast:play', 'cast:do', 'cast:end'];
+const EVENTS = ['status', 'subs', 'heard', 'fullscreen', 'cursor', 'minimized', 'import', 'trakt', 'window:small', 'downloads', 'cast'];
 contextBridge.exposeInMainWorld('api', {
   call: async (name, arg) => {
     if (!CALLS.includes(name)) throw new Error('Unknown call ' + name);

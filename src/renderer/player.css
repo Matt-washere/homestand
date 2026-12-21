@@ -53,7 +53,9 @@
 .step button:disabled { background: #ffffff0a; color: #ffffff59; cursor: default; }
 .step b { font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .step b.off { color: var(--dim); }
-.drawer { width: 400px; padding: 52px 10px 10px 18px; background: #0f0d20; }
+/* See-through on purpose: a solid panel lets the graphics card drop the part of the video behind it, and on some
+   screens what's left was then drawn in the wrong shape. */
+.drawer { width: 400px; padding: 52px 10px 10px 18px; background: #0f0d20d9; }
 .drawer select { margin: 0 8px 12px; }
 .drow.ep { display: flex; align-items: center; gap: 14px; width: 100%; height: auto; padding: 8px; margin-bottom: 4px; border-radius: 12px; }
 .dstill { width: 128px; height: 72px; flex: none; border-radius: 8px; overflow: hidden; display: grid; place-items: center; background: var(--card2); }
@@ -64,3 +66,47 @@
 #player:has(.pmenu:not([hidden])) .sidetab, #player:has(.drawer:not([hidden])) .sidetab { display: none; }
 #player video::-webkit-media-text-track-container { transition: transform .2s; }
 #player:not(.idle, .mini, .dock) video::-webkit-media-text-track-container { transform: translateY(calc(-1 * max(0px, 140px - var(--lift, 0px)))); }
+
+/* playing on another device */
+.elsewhere { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; background: #000000a6; font-size: 20px; pointer-events: none; }
+.elsewhere[hidden], .plogo[hidden] { display: none; }
+#player.mini .elsewhere { bottom: 40px; font-size: 14px; }
+.looking { display: flex; align-items: center; gap: 12px; padding: 12px 16px; color: var(--dim); }
+
+/* the small window that stays on top */
+.wip { display: none; }
+.wpip #player .ptop, .wpip #player .controls, .wpip #player .sidetab, .wpip #dragbar, .wpip #player .elsewhere .i { display: none; }
+.wpip #player .wip { position: absolute; inset: 0; display: block; background: #00000059; transition: opacity .15s; }
+.wpip #player.idle .wip { opacity: 0; }
+.wipdrag { position: absolute; inset: 0; -webkit-app-region: drag; }
+.wip .pb { -webkit-app-region: no-drag; width: 46px; height: 46px; border-radius: 50%; filter: drop-shadow(0 1px 5px #000a); }
+.wip .pb.big { width: 62px; height: 62px; }
+.wipback { position: absolute; left: 8px; top: 8px; }
+.wiprow { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 16px; pointer-events: none; }
+.wiprow .pb { pointer-events: auto; }
+.live .vodonly { display: none; }
+.wpip #player .skipb, .wpip #player .upnext { right: 10px; bottom: 10px; padding: 7px 12px; font-size: 13px; z-index: 3; -webkit-app-region: no-drag; }
+.wpip #player .perr { padding: 12px; font-size: 13px; z-index: 4; -webkit-app-region: no-drag; }
+.wpip #player > .spin { pointer-events: none; }
+.wpip #toast { font-size: 12px; padding: 8px 12px; bottom: 10px; }
+#player { overflow: hidden; }
+
+/* Library, Downloaded */
+.dlist { display: grid; gap: 8px; padding: 3px; }
+.dlist[hidden] { display: none; }
+.drow { display: flex; align-items: center; gap: 6px; padding-right: 12px; border-radius: 14px; background: #ffffff0a; }
+.drow:hover { background: #ffffff12; }
+.dhit { flex: 1; min-width: 0; display: flex; align-items: center; gap: 18px; padding: 10px; text-align: left; border-radius: 14px; }
+.dhit:disabled { opacity: 1; cursor: default; }
+.dart { position: relative; flex: none; width: 60px; height: 88px; border-radius: 8px; overflow: hidden; }
+.dart.wide { width: 156px; }
+.dart .dimg, .dart img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.dhit:hover .pplay { opacity: .94; }
+.dtext { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.dtext b { font-size: 16px; }
+.dtext > span:not(.pbar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dtext small { color: var(--dim); font-size: 13px; }
+.dtext .pbar { position: static; display: block; max-width: 420px; height: 4px; margin-top: 4px; border-radius: 4px; background: #ffffff24; overflow: hidden; }
+.dtext .pbar i { display: block; height: 100%; background: var(--blue); }
+.dbtn { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; color: var(--dim); }
+.dbtn:hover { background: #ffffff1c; color: var(--text); }

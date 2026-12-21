@@ -1,0 +1,94 @@
+/* Multiview: the chooser, and the screen of tiles. */
+.mxglyph { display: inline-grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 16px; height: 12px; margin-right: 8px; vertical-align: -1px; flex: none; }
+.mxglyph i { background: currentColor; border-radius: 1.5px; opacity: .9; }
+.mxopen { margin-right: 4px; }
+
+.mxsheet { width: min(760px, 90vw); max-height: 88vh; padding: 24px 28px; }
+.mxsheet h2 { padding: 0; font-size: 22px; display: flex; align-items: center; }
+.mxsheet h3 { margin: 20px 0 8px; font-size: 14px; color: var(--dim); font-weight: 600; }
+.mxsheet > p.dim { margin: 8px 0 0; }
+.mxhead { display: flex; align-items: center; gap: 10px; }
+.mxgo { font-size: 15px; padding: 9px 20px; }
+.mxx { padding: 8px 10px; }
+.mxrows { display: grid; gap: 8px; margin-top: 14px; }
+.mxrow { display: flex; align-items: center; gap: 12px; padding: 6px 10px; border-radius: 12px; background: var(--card); }
+.mxnum { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: #f5c518; color: #111; font-weight: 700; font-size: 13px; flex: none; }
+.mxlogo { width: 54px; height: 34px; object-fit: contain; border-radius: 6px; flex: none; }
+.mxwhat { flex: 1; min-width: 0; display: grid; }
+.mxwhat b, .mxwhat small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mxnone { color: var(--dim); margin: 16px 0 0; }
+.mxnote, .mxwarn { margin: 14px 0 0; padding: 10px 12px; border-radius: 10px; background: #f5c51814; color: #e9dca4; font-size: 13px; }
+.mxwarn { background: #ff5d6222; color: #ffb3b0; }
+.mxadd, .mxlayouts { display: flex; gap: 10px; flex-wrap: wrap; }
+.mxlay { gap: 10px; }
+.mxlay.on { box-shadow: inset 0 0 0 2px #f5c518; }
+.mxmini { position: relative; display: inline-block; width: 44px; height: 25px; border-radius: 4px; background: #0008; flex: none; }
+.mxmini i { position: absolute; box-sizing: border-box; border: 1.5px solid #0b0c16; background: #8d93b0; border-radius: 3px; }
+.mxmini i:first-child { background: #f5c518; }
+.mxpick { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); z-index: 58; display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 18px; border-radius: 999px; background: #f5c518; color: #111; font-size: 14px; box-shadow: 0 8px 30px #0008; white-space: nowrap; }
+.mxpick .btn { background: #111; color: #fff; border-radius: 999px; min-height: 32px; }
+.mxpick .btn:hover { background: #2b2b2b; }
+
+/* Watching */
+.mxscreen { position: fixed; inset: 0; z-index: 55; background: #000; outline: none; overflow: hidden; }
+.mxdrag { position: absolute; inset: 0 150px auto 0; height: 10px; -webkit-app-region: drag; z-index: 3; }
+body.fs .mxdrag { display: none; }
+.mxstage { position: absolute; left: 50%; top: 50%; width: min(100vw, 177.78vh); height: min(100vh, 56.25vw); transform: translate(-50%, -50%); }
+.mxtile { position: absolute; box-sizing: border-box; border: 2px solid #000; background: #07080c; overflow: hidden; cursor: pointer; transition: border-color .15s, left .2s, top .2s, width .2s, height .2s; }
+.mxtile video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.mxtile.heard { border: 4px solid #f5c518; }
+.mxscreen.zoomed .mxtile.heard { border-color: transparent; }
+.mxname { position: absolute; left: 10px; bottom: 10px; max-width: calc(100% - 20px); display: flex; gap: 6px; align-items: center; padding: 4px 10px; border-radius: 8px; background: #000a; font-size: 13px; white-space: nowrap; overflow: hidden; opacity: .8; pointer-events: none; transition: opacity .3s; }
+.mxname span:last-child { overflow: hidden; text-overflow: ellipsis; }
+.mxtile.heard .mxname { opacity: 1; background: #f5c518; color: #111; font-weight: 600; }
+.mxscreen.zoomed:not(.awake) .mxname { opacity: 0; }
+.mxstate { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; text-align: center; padding: 16px; pointer-events: none; }
+.mxstate:has(b) { background: #0b0c16e6; pointer-events: auto; cursor: default; }
+.mxstate small { max-width: 460px; }
+.mxstate .row { display: flex; gap: 8px; margin-top: 6px; }
+.mxtools { position: absolute; left: 8px; top: 14px; display: flex; gap: 6px; opacity: 0; transition: opacity .15s; }
+.mxscreen.awake .mxtile:hover .mxtools { opacity: 1; }
+.mxtool { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 8px; background: #000c; color: #fff; font-size: 12px; }
+.mxtool:hover { background: #fff; color: #111; }
+.mxscreen:not(.awake) { cursor: none; }
+.mxscreen:not(.awake) .mxtile { cursor: none; }
+
+.mxbar { position: absolute; left: 50%; bottom: 22px; transform: translate(-50%, 12px); display: flex; align-items: center; gap: 8px; padding: 8px; border-radius: 16px; background: #12141fee; box-shadow: 0 10px 40px #000a; max-width: 96vw; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 2; }
+.mxscreen.awake .mxbar { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.mxchips, .mxlays, .mxvol { display: flex; align-items: center; gap: 6px; }
+.mxbar button { display: flex; align-items: center; gap: 6px; padding: 8px 12px; border-radius: 10px; background: #23263a; color: #fff; white-space: nowrap; }
+.mxbar button:hover { background: #33374f; }
+.mxchipn { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.mxbar .mxchip.heard { box-shadow: inset 0 0 0 2px #f5c518; }
+.mxbar small { color: #f5c518; }
+.mxbar .mxlaybtn { padding: 6px 7px; }
+.mxbar .mxlaybtn.on { box-shadow: inset 0 0 0 2px #f5c518; }
+.mxvol input { width: 90px; accent-color: #f5c518; }
+.mxbar .mxexit { background: #5a1d1b; }
+.mxbar .mxexit:hover { background: #7a2826; }
+.mxhint { position: absolute; left: 50%; top: 18px; transform: translateX(-50%); padding: 8px 16px; border-radius: 999px; background: #000b; font-size: 13px; opacity: 0; transition: opacity .3s; white-space: nowrap; pointer-events: none; z-index: 2; }
+.mxhint.on { opacity: 1; }
+
+/* A picture that floats: dragged by its middle, resized by its corners. */
+.fgrip { position: absolute; width: 18px; height: 18px; z-index: 3; display: none; touch-action: none; }
+.mxscreen.corner .mxtile:nth-child(2) .fgrip, .pip .fgrip { display: block; }
+.fgrip.nw { left: 0; top: 0; cursor: nwse-resize; } .fgrip.se { right: 0; bottom: 0; cursor: nwse-resize; }
+.fgrip.ne { right: 0; top: 0; cursor: nesw-resize; } .fgrip.sw { left: 0; bottom: 0; cursor: nesw-resize; }
+.mxscreen.corner .mxtile:nth-child(2) { z-index: 1; touch-action: none; box-shadow: 0 8px 30px #000a; }
+.mxscreen.corner .mxtile:first-child.heard { border-color: transparent; }
+.mxtile.moving { transition: none; cursor: grabbing; }
+.pip { position: fixed; z-index: 50; background: #07080c; border-radius: 10px; overflow: hidden; box-shadow: 0 10px 40px #000c, 0 0 0 1px #ffffff26; cursor: grab; touch-action: none; user-select: none; -webkit-app-region: no-drag; }
+.pip.pip { overflow: visible; } .pip video, .pipstate { border-radius: 10px; }
+/* Easy to grab: the corners reach a little outside the picture. */
+.pip .fgrip { width: 30px; height: 30px; }
+.pip .fgrip.nw, .pip .fgrip.ne { top: -10px; } .pip .fgrip.sw, .pip .fgrip.se { bottom: -10px; } .pip .fgrip.nw, .pip .fgrip.sw { left: -10px; } .pip .fgrip.ne, .pip .fgrip.se { right: -10px; }
+.pip.moving { cursor: grabbing; }
+.pip.heard { box-shadow: 0 10px 40px #000c, 0 0 0 2px #f5c518; }
+.pip video { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.pipstate { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 12px; text-align: center; pointer-events: none; }
+.pipstate:has(b) { background: #0b0c16d9; } .pipstate .btn { pointer-events: auto; }
+.pipname { position: absolute; left: 8px; bottom: 8px; max-width: calc(100% - 16px); padding: 3px 9px; border-radius: 7px; background: #000a; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transition: opacity .15s; pointer-events: none; }
+.piptools { position: absolute; right: 8px; top: 8px; z-index: 4; display: flex; gap: 5px; opacity: 0; transition: opacity .15s; }
+.piptools button { display: inline-flex; align-items: center; padding: 5px 9px; border-radius: 8px; background: #000c; color: #fff; font-size: 12px; }
+.piptools button:hover { background: #fff; color: #111; }
+.pip:hover .piptools, .pip:hover .pipname, .piptools:focus-within { opacity: 1; }

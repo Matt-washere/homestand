@@ -39,7 +39,15 @@ Also included:
 - **Plays the awkward stuff:** MKV, HEVC, AC3 sound, interlaced TV and adaptive streams, from 480p to 4K
 - **HDR that looks right:** converted for normal screens, or sent to an HDR monitor if you turn that on
 - **Subtitles, audio tracks and quality** you can switch while watching
+- **Skip intro and Skip recap** on episodes, from chapters in the file or IntroDB's free community timings. Press `S`, or OK on a TV.
+  On Windows, Homestand also learns a show's theme song by its sound, the way Plex and Jellyfin do: after you've watched the start of two episodes, it recognises the theme in the next ones and skips exactly to its end for your copy. The sound never leaves your PC. If the online times are a little late for your copy, press Skip intro when the intro really starts and Homestand remembers the difference for that show.
 - **Mini player,** so you can keep watching while you browse
+- **Multiview:** up to four games, channels, movies or shows at once, one heard and the rest muted: see [Multiview (Windows)](#multiview-windows)
+- **A small window on top of everything** (Windows): press `I` or the picture-in-picture button and Homestand shrinks to just the video, above your other apps
+- **Downloads** (Windows): **⋮ → Download this video** while watching. Find it under **Library → Downloaded**, where it plays without a connection, with its subtitles and your place in it.
+- **Casting** (Windows): send a movie, show or channel to a Chromecast, Google TV or Shield on the same network
+- **Fit, crop or stretch** the picture, remembered for each show. Black bars that are part of an old show's video are left out too.
+- **Two at once** (Windows): press `Shift` + `I` while watching, then pick something else. It plays in a small window you can drag, resize from any corner, hear instead, or swap with the big picture. It's a second connection to your provider, like a Multiview picture.
 - **A sidebar you can rearrange**
 - **A home page that adapts:** it leads with what you watch most and drops what you never use
 - **A Library** for titles you save, like or love, with the episode you're on
@@ -63,6 +71,8 @@ You need 64-bit Windows 10 or 11. Nothing else has to be installed.
 > The TV version has only been tested on the **NVIDIA Shield TV** so far. Other Android TV boxes running Android 7.1 or newer may work, but haven't been tried. Google TV streamers and Fire TV are untested.
 
 The same app, made for a remote: a guide with the channel playing in the corner, a full-screen info bar with your recent channels, a menu on a long press of OK for favorites and hiding channels, and a player for movies and shows with subtitles, audio tracks, speed and picture fit. Press the remote's **microphone** button to search by voice, and use the button at the top right of the guide to sort channels by number, A to Z, or favorites first. The TV app also has [Multiview](#multiview-tv).
+
+Hold OK on a program that hasn't started, or on a game on the Sports page, for a **reminder**: a minute before the start, Homestand offers to switch to it. Reminders go off while Homestand is open. Films and episodes also switch the TV to their **frame rate** when that stops judder, such as 24 fps films on a 60 Hz TV; turn it off under **Settings → Player**.
 
 | | |
 |---|---|
@@ -96,6 +106,16 @@ Watch up to four things at once: two games, a game and a movie, four channels, a
 - **OK** opens a menu to pick what you hear, change the layout, pause, change what's playing, or leave. **Hold OK** puts the selected one full screen; hold again to go back.
 
 Each stream is a separate connection to your provider, so your plan has to allow that many at once. Boxes play at up to 1080p, and Dolby sound is decoded so it can be turned down.
+
+### Multiview (Windows)
+
+The same idea on your PC: up to four games, channels, movies or episodes at once. Open **Sports** and click **Multiview** at the top right, then **Add from** Sports, TV Guide, Channels or Movies & TV. Whatever you'd normally play is added instead. Press **Esc** to go back to the list without adding anything. Choose a layout, then **Watch**.
+
+- **Sound:** click a picture to hear it. The gold frame shows which one you hear, and the others are muted. You can also use the arrow keys or **1** to **4**. The mouse wheel, **-** and **=** change the volume, and **M** mutes.
+- **One big:** double-click a picture (or press **Enter**) to fill the window with it. Do it again to see them all.
+- **The bar** shows when you move the mouse. Use it to pick what you hear, switch layouts (or press **L**), pause all (**Space**), go full screen (**F**), **Change** what's in it, or **Exit**. Point at a picture and choose **Replace** to swap just that one while the others keep playing, or **×** to take it away. **Esc** goes back to the list.
+
+Each picture is a separate connection to your provider. When your provider's server says how many your plan allows (shown in **Settings → Playlists**), Multiview warns you before you go over. If the provider refuses one, that picture says so and isn't asked for again. Add-on sources don't count toward that limit. To keep four at once light, pictures up to 1080p are shown as they come. Anything that has to be converted is made 720p, interlaced channels are shown at their normal frame rate, and every picture gets stereo sound.
 
 ### Trakt sync
 
@@ -157,7 +177,11 @@ This is made for US playlists. City stations are found from names like `ABC (KTR
 | `↑` `↓` | Volume. Holding `↑` stops at 100%; press it again to go louder. |
 | `M` | Mute |
 | `F` | Full screen |
+| `Z` | Fit, crop or stretch the picture |
+| `I` | Small window on top of other apps |
+| `Shift` + `I` | Second picture inside Homestand |
 | `N` | Next episode |
+| `S` | Skip intro or recap, while the button shows |
 | `C` | Subtitles on or off |
 | `-` `=` | Subtitle size |
 | `G` `H` | Subtitle timing, for add-on subtitles |
@@ -198,6 +222,7 @@ Homestand connects to:
 - **IMDb's title suggestions,** for search: what you type is sent when the popular titles don't already match it.
 - **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got.
 - **YouTube,** only when you press Trailer. It plays in YouTube's own embedded player.
+- **IntroDB,** for where an episode's intro, recap and credits are. It's sent the show's IMDb number, season and episode. You can turn this off in Settings.
 - **epgshare01,** for TV listings your provider's guide is missing. It isn't sent anything about you or your playlist. You can turn this off in Settings.
 - **Add-ons you use,** which are sent the titles you open and search for. Subtitle add-ons, OpenSubtitles included, are also sent the file's name, size and fingerprint when it came from an add-on.
 

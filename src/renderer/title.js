@@ -116,7 +116,7 @@ const makeTitle = (x) => {
       on = i;
       paint();
       const p = P[e.id];
-      side.replaceChildren(...Addons.sources(episode(d, i).ref, epLabel(e), (n) => playEpisode(d, i, part(p) ? p.pos : 0, n), () => { on = -1; paint(); showEps(); drawEps(); }));
+      side.replaceChildren(...Addons.sources(episode(d, i).ref, epLabel(e), (n) => playEpisode(d, i, part(p) ? p.pos : 0, n), () => { on = -1; paint(); showEps(); drawEps(); }, { anime: d.anime }));
     };
     const pickSeason = h('select', { 'aria-label': 'Season', onchange: (e) => { season = +e.target.value; drawEps(); } }, seasons.map((n) => h('option', { value: String(n), selected: n === season }, n ? `Season ${n}` : 'Specials')));
     const step = (n) => { const s = seasons[seasons.indexOf(season) + n]; if (s !== undefined) { season = s; pickSeason.value = String(s); drawEps(); } };
@@ -145,7 +145,7 @@ const makeTitle = (x) => {
     const findEp = h('div.sbar', null, h('input', { type: 'search', placeholder: 'Find an episode', 'aria-label': 'Find an episode', oninput: (e) => { epQ = e.target.value.trim().toLowerCase(); drawEps(); } }), markB);
     const showEps = () => side.replaceChildren(...(eps.length ? [h('div.sbar', null, prevB, pickSeason, nextB), findEp, list] : [h('div.empty', null, d.addon ? 'No episodes are listed for this show.' : 'Your provider lists no episodes for this show.')]));
     if (kind === 'series') showEps();
-    else if (d.addon) side.replaceChildren(...Addons.sources({ kind: 'movie', id }, 'Sources', (n) => playMovie(d, part(P[id]) ? P[id].pos : 0, n)));
+    else if (d.addon) side.replaceChildren(...Addons.sources({ kind: 'movie', id }, 'Sources', (n) => playMovie(d, part(P[id]) ? P[id].pos : 0, n), null, { anime: d.anime }));
 
     paint();
     box.replaceChildren(...[

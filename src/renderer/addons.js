@@ -232,7 +232,26 @@ const makeAddons = (x) => {
   // ---- choosing a source ----
   let only = ''; // the add-on being filtered to, kept between titles
   // Fills a side panel with every add-on's sources for one movie or episode.
-  function sources(ref, heading, play, back) {
+  // Anime releases with English sound get a DUB tag. Said in words ("Dubbed", "Eng Dub", "Dual Audio", "JPN.ENG"), or by the
+  // audio languages add-ons list as flags: AIOStreams after a globe ("🌐 🇬🇧 / 🇯🇵"), Torrentio on a line of its own.
+  // Windows draws those flags as letters, which is why they look like "GB / JP" in the list.
+  const DUB = /\b(dub(bed|s)?|eng(lish)?[ ._-]?dub|dual[ ._-]?(audio)?|multi[ ._-]?audio|english[ ._-]audio)\b|\b(jpn?|jap|japanese)[ ._+&-]+(eng|english)\b|\b(eng|english)[ ._+&-]+(jpn?|jap|japanese)\b/i;
+  const FLAGS = /(?:[\u{1F1E6}-\u{1F1FF}]{2}|\b[A-Z]{2}\b)(?:\s*[/|,·]\s*(?:[\u{1F1E6}-\u{1F1FF}]{2}|\b[A-Z]{2}\b))*/u;
+  const ENGLISH = /\u{1F1EC}\u{1F1E7}|\u{1F1FA}\u{1F1F8}|\b(GB|US|EN)\b/u;
+  function englishSound(text) {
+    for (const line of String(text).split('\n')) {
+      // after the globe: the audio languages, up to the next symbol (subtitle languages follow one of their own)
+      const g = line.match(new RegExp(`(?:🌐|🗣️?|🔊)\\s*(${FLAGS.source})`, 'u'));
+      if (g && ENGLISH.test(g[1])) return true;
+      // a line of nothing but flags (Torrentio)
+      const t = line.trim();
+      if (/[\u{1F1E6}-\u{1F1FF}]/u.test(t) && /^(?:multi(?: audio)?|dual(?: audio)?|[\u{1F1E6}-\u{1F1FF}]{2}|[\s/|,·])+$/iu.test(t) && /\u{1F1EC}\u{1F1E7}|\u{1F1FA}\u{1F1F8}/u.test(t)) return true;
+    }
+    return false;
+  }
+  const isDub = (s) => DUB.test(`${s.name || ''} ${s.text || ''}`) || englishSound(s.text || '');
+  // o: { anime } — anime marks its dubbed releases
+  function sources(ref, heading, play, back, o = {}) {
     const body = h('div.eps.srcs');
     const filter = h('select', { 'aria-label': 'Add-on', hidden: true, onchange: () => { only = filter.value; paint(); } });
     const groups = [];
@@ -252,8 +271,15 @@ const makeAddons = (x) => {
       try { r = await api.call('vod:streams', { addon: q.a.id, ref, again }); }
       catch (e) { q.box.replaceChildren(h('p.dim.srcwait', null, e.message, ' ', h('button.link', { onclick: () => fill(q, true) }, 'Try again'))); return; }
       if (!r.length) { q.box.replaceChildren(h('p.dim.srcwait', null, 'No sources found. ', h('button.link', { onclick: () => fill(q, true) }, 'Look again'))); return; }
-      q.box.replaceChildren(...r.map((s) => h('button.src' + (s.last ? '.last' : ''), { disabled: !s.how, title: s.why || null, onclick: () => (s.how === 'web' ? call('vod:web', s.n) : play(s.n)) },
-        h('div.srcname', null, h('b', null, s.name || q.a.name), s.last && h('em', null, 'Last used')), h('span', null, s.how ? s.text : `${s.text}\n${s.why}`.trim()), s.how === 'play' && icon('play', 16), s.how === 'web' && h('small', null, 'Opens in browser'))));
+      q.r = r;
+      draw(q);
+    };
+    // In the add-on's own order (it knows best which are popular and good); dubs are only marked.
+    const draw = (q) => {
+      if (!q.r) return;
+      const dub = (s) => !!o.anime && isDub(s);
+      q.box.replaceChildren(...q.r.map((s) => h('button.src' + (s.last ? '.last' : ''), { disabled: !s.how, title: s.why || null, onclick: () => (s.how === 'web' ? call('vod:web', s.n) : play(s.n)) },
+        h('div.srcname', null, h('b', null, s.name || q.a.name), dub(s) && h('i.dubtag', null, 'DUB'), s.last && h('em', null, 'Last used')), h('span', null, s.how ? s.text : `${s.text}\n${s.why}`.trim()), s.how === 'play' && icon('play', 16), s.how === 'web' && h('small', null, 'Opens in browser'))));
     };
     (async () => {
       let who;

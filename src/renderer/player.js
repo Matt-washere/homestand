@@ -21,6 +21,7 @@ const Player = (() => {
   const title = h('div.ptitle');
   const sub = h('div.psub');
   const hdrTag = h('span.phdr', { hidden: true }, 'HDR');
+  const fpsTag = h('span.phdr', { hidden: true, title: 'Pictures a second in this video. Films are 24, most shows 24 to 30, and sports usually 60.' });
   const spin = h('div.spin', { hidden: true });
   const err = h('div.perr', { hidden: true });
   const cur = h('span.ptime');
@@ -42,20 +43,32 @@ const Player = (() => {
   const speedB = btn('speed', 'Playback speed ([ and ])', () => menuToggle('speed'));
   const ccB = btn('subs', 'Subtitles (C turns them on or off)', () => menuToggle('subs'));
   const audioB = btn('wave', 'Audio', () => menuToggle('audio'));
+  const FITS = ['Fit', 'Crop', 'Stretch'];
+  const fitB = btn('fit', 'Picture: Fit (Z)', () => fitNext());
+  const castB = btn('cast', 'Play on another device', () => menuToggle('cast'));
+  const moreB = btn('more', 'More', () => menuToggle('more'));
   const cogB = btn('cog', 'Quality', () => menuToggle('quality'));
   const starB = btn('star', 'Favorite', () => fav());
-  const fullB = btn('full', 'Full screen (F)', () => api.call('fullscreen'));
+  const fullB = btn('full', 'Full screen (F)', () => fullScreen());
+  const fullScreen = () => { if (small.on) small(false); else api.call('fullscreen'); };
   const sideB = h('button.sidetab', { title: 'Episodes', 'aria-label': 'Episodes', onclick: quiet(() => drawerToggle()) }, icon('left', 26));
   const menu = h('div.pmenu', { hidden: true, onclick: (e) => e.stopPropagation() });
   const drawer = h('aside.drawer', { hidden: true, onclick: (e) => e.stopPropagation() });
   const upnext = h('button.upnext', { hidden: true, onclick: quiet(() => next()) });
+  const skipB = h('button.skipb', { hidden: true, onclick: quiet(() => skipPart()) });
   const controls = h('div.controls', { onclick: (e) => e.stopPropagation() }, seekrow,
-    h('div.ctlrow', null, playB, nextB, volB, volBox, liveB, h('div.grow'), speedB, ccB, audioB, starB, listB, epsB, cogB,
-      btn('mini', 'Keep watching while you browse (Esc)', () => mini(true))));
-  const top = h('div.ptop', null, h('div.pdrag'), btn('left', 'Back (Esc)', () => mini(true)), h('div.ptext', null, title, sub), hdrTag, h('div.grow'), fullB);
+    h('div.ctlrow', null, playB, nextB, volB, volBox, liveB, h('div.grow'), speedB, ccB, audioB, starB, listB, epsB, cogB, fitB, castB,
+      btn('pip', 'Small window that stays on top of everything (I)', () => small(true)), moreB));
+  const top = h('div.ptop', null, h('div.pdrag'), btn('left', 'Back (Esc)', () => mini(true)), h('div.ptext', null, title, sub), hdrTag, fpsTag, h('div.grow'), fullB);
+  // The small window's own few controls.
+  const wipPlay = btn('pause', 'Pause (Space)', () => toggle(), '.big');
+  const wip = h('div.wip', { onclick: (e) => e.stopPropagation() }, h('div.wipdrag'), btn('exit', 'Back to the full window (Esc)', () => small(false), '.wipback'),
+    h('div.wiprow', null, btn('back10', 'Back 10 seconds', () => skip(-10), '.vodonly'), wipPlay, btn('fwd10', 'Forward 10 seconds', () => skip(10), '.vodonly')));
+  const elsewhere = h('div.elsewhere', { hidden: true });
   const miniPlay = btn('pause', 'Pause', () => toggle());
   const miniTitle = h('span');
-  root.append(video, spin, err, top, controls, sideB, menu, drawer, upnext,
+  const waiting = makeWaiting(video, spin);
+  root.append(video, waiting.still, elsewhere, waiting.logo, spin, err, top, controls, wip, sideB, menu, drawer, upnext, skipB,
     h('div.minibar', null, miniPlay, miniTitle, btn('close', 'Stop', () => stop())));
 
   let now = null; // { ref, meta, info }
@@ -65,7 +78,8 @@ const Player = (() => {
   let drawerGrid = null;
   let useT; // a minute of watching counts towards what Home leads with
   const sp = new StreamPlayer(video, {
-    busy: (b) => { spin.hidden = !b; },
+    busy: (b, why) => waiting.busy(b, now?.ref.kind === 'live' ? 'load' : why),
+    still: () => waiting.hold(cropped),
     playing: () => { err.hidden = true; },
     error: (m) => fail(m),
     ended: () => {
@@ -117,7 +131,7 @@ const Player = (() => {
     volTip.style.left = `${8 + v / 2 * 124}px`;
     volB.replaceChildren(picon(v ? 'vol' : 'mute'));
     localStorage.vol = level;
-    localStorage.mute = video.muted ? '1' : '0';
+    if (!window.Pip?.heard()) localStorage.mute = video.muted ? '1' : '0'; // silent only while the small window is heard
   }
   video.addEventListener('volumechange', showVol);
   showVol();
@@ -127,12 +141,14 @@ const Player = (() => {
     playB.title = paused ? 'Play (Space)' : 'Pause (Space)';
     playB.setAttribute('aria-label', playB.title);
     miniPlay.replaceChildren(icon(paused ? 'play' : 'pause', 18));
+    wipPlay.replaceChildren(icon(paused ? 'play' : 'pause', 34));
+    wipPlay.title = playB.title;
   }
   video.addEventListener('play', showPlay);
   video.addEventListener('play', () => { if (level > 1) amplify(level); });
   video.addEventListener('pause', showPlay);
 
-  // meta: { title, sub, logo, cat, fav, prog(): current programme, next(): { ref, meta } | null }
+  // meta: { title, sub, logo, art (the title's own lettering), cat, fav, prog(): current programme, next(): { ref, meta } | null }
   async function play(ref, meta, start) {
     const my = ++opening;
     const keepDrawer = !drawer.hidden && ref.kind === 'live';
@@ -144,9 +160,12 @@ const Player = (() => {
     else if (!isFull() || !document.body.classList.contains('watching')) mini(false);
     err.hidden = true;
     menu.hidden = true;
-    upnext.hidden = true;
-    spin.hidden = false;
+    upnext.hidden = skipB.hidden = true;
     const live = ref.kind === 'live';
+    waiting.clear();
+    waiting.title(meta.art, meta.title);
+    waiting.busy(true, 'load');
+    useFit();
     root.classList.toggle('live', live);
     title.textContent = meta.title;
     sub.textContent = meta.sub || '';
@@ -158,7 +177,8 @@ const Player = (() => {
     sideB.hidden = ref.kind === 'movie';
     sideB.title = live ? 'Channel list' : 'Episodes';
     sideB.setAttribute('aria-label', sideB.title);
-    hdrTag.hidden = ccB.hidden = audioB.hidden = cogB.hidden = true;
+    fpsTag.hidden = hdrTag.hidden = ccB.hidden = audioB.hidden = cogB.hidden = true;
+    castB.classList.toggle('on', !!cast.on);
     starB.classList.toggle('on', !!meta.fav);
     if (!keepDrawer) closeDrawer();
     paint();
@@ -175,22 +195,66 @@ const Player = (() => {
       sp.keepCues = false;
       const s = prefs().map((l) => info.subs.find((x) => x.type === 'text' && !x.forced && langName(x.lang) === l)).find(Boolean);
       hdrTag.hidden = !info.video?.hdr;
+      const fps = Math.round((info.video?.fps || 0) * (info.video?.interlaced && info.video.fps < 31 ? 2 : 1));
+      fpsTag.hidden = !fps;
+      fpsTag.textContent = fps + ' fps';
       ccB.hidden = live && !info.subs.length;
       audioB.hidden = info.audio.length < (live ? 2 : 1);
       cogB.hidden = !(info.qualities?.length > 1);
       side = -1;
       lastSub = null;
       clearCues();
-      if (info.sidecar) {
+      if (cast.on) { // the next one goes to the same device
+        Object.assign(sp, { src: info, wantPlay: true, audio: englishAudio(info.audio), sub: -1, quality: -1, sdr: true, tc: false, ...(info.sidecar ? pickQuality(info.qualities) : {}) });
+        await castTo(cast.on, start || 0);
+      } else if (info.sidecar) {
         sp.load(info, { start: start || 0, ...pickQuality(info.qualities) });
         if (s) sideSubs(s.index);
       } else sp.load(info, { start: start || 0, sub: s ? s.index : -1, audio: englishAudio(info.audio), sdr: !hdrOn() });
       showPlay();
       if (!live) findOutside(info.sid, s ? [] : prefs());
+      if (ref.kind === 'episode') findParts(info);
     } catch (e) {
       if (my !== opening || e.message === 'superseded') return;
       if (e.message === 'PICK_SOURCE') { stop(true); App.chooseSource(ref); } else fail(e.message);
     }
+  }
+
+  // ---- skipping the intro and recap ----
+  async function findParts(info) {
+    const parts = await api.call('skips', { sid: info.sid, chapters: info.chapters || [], duration: info.duration }).catch(() => ({}));
+    if (now?.info?.sid !== info.sid) return;
+    now.parts = now.parts?.heard ? { ...parts, intro: now.parts.intro, heard: true } : parts;
+  }
+  // The theme recognised by its sound (heard.js), which beats any time from online.
+  api.on('heard', ({ sid, intro }) => { if (now?.info?.sid === sid && intro) now.parts = { ...(now.parts || {}), intro, heard: true }; });
+  const NAMES = { recap: 'Skip recap', intro: 'Skip intro' };
+  // Timings from online were measured on someone else's copy, which can start its intro a little later than this one.
+  // So the button shows up to LEAD seconds early. Pressed before the time given, that moment is taken as the real start:
+  // the end moves by as much, and the difference is kept for this show and release (chapters in the file need none).
+  const LEAD = 30;
+  function partNow(t) {
+    const p = now?.parts;
+    if (!p) return null;
+    const lead = 'shift' in p && !p.heard ? LEAD : 0;
+    const k = ['recap', 'intro'].find((x) => p[x] && p[x].e - p[x].s >= 5 && t >= p[x].s - lead && t < p[x].e - 2);
+    return k ? { kind: k, ...p[k] } : null;
+  }
+  function skipPart() {
+    const t = sp.src ? sp.time() : 0;
+    const p = sp.src && partNow(t);
+    if (!p) return false;
+    const early = 'shift' in now.parts && !now.parts.heard && t < p.s - 1 ? t - p.s : 0;
+    if (early) {
+      const by = early;
+      now.parts = { ...Object.fromEntries(Object.entries(now.parts).filter(([k]) => k !== 'shift').map(([k, v]) => [k, { s: Math.max(0, v.s + by), e: Math.max(0, v.e + by) }])), shift: (now.parts.shift || 0) + by };
+      api.call('skips:learn', { sid: now.info.sid, shift: now.parts.shift }).catch(() => {});
+      toast(`Intro times moved ${Math.round(-by)}s earlier for this show`);
+    }
+    sp.seek(p.e + early);
+    skipB.hidden = true;
+    paint();
+    return true;
   }
 
   // Subtitle languages in order of preference, by name.
@@ -254,7 +318,8 @@ const Player = (() => {
     side = -1;
     sp.keepCues = n >= 0; // these cover the whole film, so seeking needn't clear them
     clearCues();
-    if (n < 0) return;
+    outside.cues = [];
+    if (n < 0) { sp.remote?.changed(); return; }
     if (sp.sub >= 0) sp.setTracks({ sub: -1 });
     try {
       const cues = await api.call('subs:load', n);
@@ -262,12 +327,14 @@ const Player = (() => {
       outside.cues = cues;
       clearCues();
       addCues(cues);
+      sp.remote?.changed();
     } catch (e) { if (outside.at === n) { outside.at = -1; sp.keepCues = false; if (!quietly) toast(e.message); redrawSubs(); } }
   }
   function shiftOutside(d) {
     outside.shift = d ? Math.round((outside.shift + d) * 100) / 100 : 0;
     clearCues();
     addCues(outside.cues.map((c) => ({ ...c, s: Math.max(0, c.s + outside.shift), e: Math.max(0.1, c.e + outside.shift) })));
+    sp.remote?.changed();
   }
   // Remembers the last quality chosen; otherwise the best ordinary (non-HDR) picture up to 1080p.
   function pickQuality(q) {
@@ -291,22 +358,24 @@ const Player = (() => {
     const want = forSize(q, q[sp.quality].size);
     if (want.quality !== sp.quality || (q[want.quality].hdr && want.sdr !== sp.sdr)) sp.setTracks(want);
   });
+  let sideCues = [];
   let side = -1; // subtitle track loaded as its own file
   const clearCues = () => { track.mode = 'hidden'; for (const c of [...(track.cues || [])]) track.removeCue(c); };
   const addCues = (cues, show = true) => { if (show) track.mode = 'showing'; for (const c of cues) { const q = new VTTCue(c.s, c.e, c.t); q.line = cueLine; track.addCue(q); } };
   async function sideSubs(index) {
     side = index;
     clearCues();
-    if (index < 0) return;
+    sideCues = [];
+    if (index < 0) { sp.remote?.changed(); return; }
     const { sid } = now.info;
     try {
       const cues = await api.call('subtitle', { sid, index });
-      if (now?.info?.sid === sid && side === index) addCues(cues);
+      if (now?.info?.sid === sid && side === index) { addCues(cues); sideCues = cues; sp.remote?.changed(); }
     } catch (e) { side = -1; toast(e.message); }
   }
   function fail(msg) {
     const at = !sp.src || sp.src.live ? 0 : sp.time();
-    spin.hidden = true;
+    waiting.busy(false);
     err.hidden = false;
     err.replaceChildren(h('p', null, msg), h('div.row', null,
       h('button.btn.primary', { onclick: quiet(() => play(now.ref, now.meta, at)) }, 'Try again'),
@@ -316,9 +385,12 @@ const Player = (() => {
   }
   function stop(saved) {
     if (!saved) save();
+    if (small.on) small(false);
+    castEnd();
     opening++;
     now = null;
     sp.stop();
+    waiting.clear();
     closeDrawer();
     menu.hidden = true;
     root.hidden = true;
@@ -343,6 +415,7 @@ const Player = (() => {
   }
   function mini(on, quiet) {
     if (!now) return;
+    if (on && small.on) small(false);
     root.classList.toggle('mini', on && !dockEl);
     root.classList.toggle('dock', on && !!dockEl);
     place();
@@ -363,6 +436,150 @@ const Player = (() => {
     save();
     poke();
   }
+  // ---- how the picture fills the window ----
+  // Fit shows all of it. Crop fills the window and loses the edges; Stretch fills it and changes the shape. Both leave out
+  // black bars that are part of the video itself, as old 4:3 shows often have. Kept for each show and film.
+  let fitAt = 0;
+  let cropped = null; // the part of the video in use
+  const finder = new BarFinder();
+  const fitKey = () => now && (now.ref.show || now.ref.id);
+  const fits = () => { try { return JSON.parse(localStorage.fits) || {}; } catch { return {}; } };
+  function useFit() { fitAt = fits()[fitKey()] || 0; finder.reset(); cropped = null; showFit(); }
+  function showFit() {
+    root.dataset.fit = FITS[fitAt].toLowerCase();
+    const c = fitAt ? cropped : null;
+    video.style.objectViewBox = c ? `inset(${c.t * 100}% ${(1 - c.l - c.w) * 100}% ${(1 - c.t - c.h) * 100}% ${c.l * 100}%)` : '';
+    fitB.replaceChildren(picon(['fit', 'crop', 'stretch'][fitAt]));
+    fitB.title = `Picture: ${FITS[fitAt]} (Z)`;
+    fitB.setAttribute('aria-label', fitB.title);
+    fitB.classList.toggle('on', fitAt > 0);
+  }
+  function fitNext() {
+    if (!now) return;
+    fitAt = (fitAt + 1) % 3;
+    const all = Object.entries(fits()).filter(([k]) => k !== fitKey()).slice(-300);
+    localStorage.fits = JSON.stringify(Object.fromEntries(fitAt ? [...all, [fitKey(), fitAt]] : all));
+    lookForBars();
+    showFit();
+    toast(['Fit: the whole picture', 'Crop: fills the window, edges cut off', 'Stretch: fills the window'][fitAt]);
+  }
+  function lookForBars() {
+    if (!fitAt || !sp.src || sp.remote || sp.target != null) return;
+    const was = JSON.stringify(cropped);
+    cropped = finder.look(video);
+    if (JSON.stringify(cropped) !== was) showFit();
+  }
+  setInterval(() => { if (!video.paused) lookForBars(); }, 700);
+
+  // ---- a small window of its own, on top of every other program ----
+  async function small(on) {
+    if (on === small.on || (on && !now)) return;
+    small.on = on;
+    menu.hidden = true;
+    closeDrawer();
+    if (on) mini(false);
+    root.classList.toggle('wpip', on);
+    document.body.classList.toggle('wpip', on);
+    await api.call('window:small', on ? { w: (cropped && fitAt ? 1 : video.videoWidth / video.videoHeight) > 1.2 ? video.videoWidth / video.videoHeight : 16 / 9 } : null).catch((e) => toast(e.message));
+    poke();
+  }
+  small.on = false;
+  api.on('window:small', (x) => { if (x.close && small.on) { if (sp.wantPlay) toggle(); small(false); } });
+
+  // ---- playing on another device ----
+  const cast = { on: null, list: [], looking: false, state: null };
+  // Stands in for the video element while a device in the house plays this.
+  function castRemote() {
+    let changeT;
+    let want = null; // where it was asked to go, until it says it's there
+    const r = {
+      at: 0, seen: 0, playing: false,
+      time: () => (want != null ? want : r.at + (r.playing ? (performance.now() - r.seen) / 1000 : 0)),
+      seek(t) { want = t; waiting.busy(true, 'seek'); clearTimeout(changeT); changeT = setTimeout(() => castLoad(t), 350); },
+      play(on) { api.call('cast:do', { do: on ? 'play' : 'pause' }).catch((e) => toast(e.message)); },
+      changed() { const t = r.time(); clearTimeout(changeT); changeT = setTimeout(() => castLoad(t), 350); }, // other sound or subtitles
+      told(s) { r.at = s.at; r.seen = performance.now(); r.playing = s.state === 'PLAYING'; if (s.state === 'PLAYING' || s.state === 'PAUSED') want = null; }
+    };
+    return r;
+  }
+  const castLoad = (at) => {
+    const inside = now?.info?.subs.find((s) => s.index === sp.sub);
+    if (inside?.type === 'text' && !now.info.sidecar) toast("Subtitles inside the video can't be shown on the other device. Subtitles from an add-on can.");
+    const cues = outside.at >= 0 ? outside.cues.map((c) => ({ ...c, s: c.s + outside.shift, e: c.e + outside.shift })) : side >= 0 ? sideCues : [];
+    return api.call('cast:play', { sid: now.info.sid, at, audio: sp.audio, sub: inside?.type === 'image' ? sp.sub : -1, quality: sp.quality, cues, paused: !sp.wantPlay, title: now.meta.title, subtitle: now.meta.sub || '', image: /^https?:/.test(now.meta.logo || '') ? now.meta.logo : '' });
+  };
+  async function castTo(dev, at) {
+    if (!now?.info) return;
+    const from = at ?? sp.time();
+    const { ref } = now;
+    if (!sp.remote) waiting.hold(cropped);
+    const remote = castRemote();
+    remote.at = from;
+    remote.seen = performance.now();
+    sp.lend(remote);
+    cast.on = dev;
+    castB.classList.add('on');
+    waiting.busy(true, 'load');
+    elsewhere.hidden = false;
+    elsewhere.replaceChildren(picon('cast', 40), h('b', null, `Connecting to ${dev.name}…`));
+    try {
+      await api.call('cast:connect', dev.id);
+      if (now?.ref !== ref || cast.on !== dev) return;
+      await castLoad(from);
+    } catch (e) { if (now?.ref === ref && cast.on === dev) { castEnd(true); toast(e.message); } }
+  }
+  // back: carry on here from where the device was
+  function castEnd(back) {
+    if (!cast.on) return;
+    const at = sp.time();
+    cast.on = null;
+    castB.classList.remove('on');
+    elsewhere.hidden = true;
+    api.call('cast:end').catch(() => {});
+    sp.remote = null;
+    if (back && now?.info) sp.takeBack(at);
+  }
+  api.on('cast', (d) => {
+    if (d.list) { cast.list = d.list; cast.looking = d.looking; if (!menu.hidden && menu.dataset.which === 'cast') castPanel(); }
+    if (!d.state || !cast.on || !sp.remote || !now?.info || d.sid !== now.info.sid) return;
+    if (d.state === 'GONE') { castEnd(true); toast(d.why || `${d.name} stopped.`); return; }
+    if (d.state === 'ENDED') { save(true); if (now.meta.next?.() && App.settings.autoNext) next(); else stop(true); return; }
+    sp.remote.told(d);
+    if (d.state !== 'BUFFERING' && (d.state === 'PLAYING') !== sp.wantPlay) { sp.wantPlay = d.state === 'PLAYING'; showPlay(); } // someone used the TV's remote
+    waiting.busy(d.state === 'BUFFERING', 'load');
+    if (d.state !== 'BUFFERING') elsewhere.replaceChildren(picon('cast', 40), h('b', null, `Playing on ${cast.on.name}`));
+  });
+  function castPanel() {
+    const here = cast.on;
+    menu.replaceChildren(column('Play on', here && opt('This PC', false, closing(() => castEnd(true))),
+      ...cast.list.map((d) => opt(d.name, here?.id === d.id, closing(() => { if (here?.id !== d.id) castTo(d); }), d.model)),
+      cast.looking && h('div.looking', null, h('div.spin.tiny'), h('span', null, 'Looking for devices…')),
+      !cast.looking && !cast.list.length && h('p', null, 'No devices found. They need to be on, on the same network as this PC, and support Google Cast, like a SHIELD, Chromecast or Google TV.')));
+  }
+
+  // ---- the stream's link, and downloading ----
+  let saved = []; // everything downloaded or on its way
+  api.on('downloads', (l) => { saved = l; if (!menu.hidden && menu.dataset.which === 'more') morePanel(); });
+  function morePanel() {
+    const live = now.ref.kind === 'live';
+    const d = saved.find((x) => x.ref.id === now.ref.id);
+    const pc = d && d.size ? ` ${Math.floor(d.got / d.size * 100)}%` : '';
+    const words = !d ? '' : d.state === 'done' ? 'Downloaded. It’s in your Library.' : d.state === 'failed' ? d.error : d.state === 'paused' ? `Paused at${pc}` : d.state === 'waiting' ? d.why || 'Waiting its turn' : `Downloading${pc}`;
+    menu.replaceChildren(column('More', opt('Copy stream link', false, closing(() => api.call('stream:copy', now.info?.sid).then(() => toast('Stream link copied'), (e) => toast(e.message)))),
+      !live && opt(d?.state === 'done' ? 'Downloaded' : 'Download this video', d?.state === 'done', closing(() => { if (d?.state === 'done') toast('This is already in your Library, under Downloaded.'); else if (d?.state === 'going') toast('This is already downloading. See Library, under Downloaded.'); else download(); }), words)));
+  }
+  async function download() {
+    if (!now?.info) { toast('Wait until the video has opened.'); return; }
+    const { ref, meta, info } = now;
+    if (info.notice) { toast("This is a short message from the source, so there's nothing to download."); return; }
+    // The subtitles in use, and a couple in each preferred language, so there's something to choose from offline.
+    const own = [...prefs(), langName(navigator.language.slice(0, 2))];
+    const subs = [...new Set([outside.at, ...own.flatMap((l) => outside.list.filter((s) => s.name === l).slice(0, 2).map((s) => s.n))])].filter((n) => n >= 0).slice(0, 6);
+    try {
+      const r = await api.call('download:add', { sid: info.sid, ref, meta: { title: meta.title, sub: meta.sub || '', logo: meta.logo || '', still: meta.still || '', art: meta.art || '' }, subs });
+      toast(r.why || 'Downloading. It’s in your Library, under Downloaded.');
+    } catch (e) { toast(e.message); }
+  }
   function skip(d) { if (sp.src && !sp.src.live) { sp.seek(sp.time() + d); paint(); poke(); } }
   function next() { const n = now?.meta.next?.(); if (n) play(n.ref, n.meta, 0); }
   async function fav() {
@@ -373,7 +590,7 @@ const Player = (() => {
   }
   function save(done) {
     if (!now || now.ref.kind === 'live' || !now.info?.duration || now.info.notice || (!done && sp.target != null)) return;
-    const pos = done ? now.info.duration : video.currentTime;
+    const pos = done ? now.info.duration : sp.remote ? sp.time() : video.currentTime;
     if (pos < 5) return;
     lastSave = Date.now();
     api.call('progress', { key: now.ref.id, ref: now.ref, title: now.meta.title, sub: now.meta.sub || '', logo: now.meta.logo || '', pos, dur: now.info.duration });
@@ -405,15 +622,19 @@ const Player = (() => {
     cur.textContent = long(t);
     dur.textContent = D ? long(D) : '';
     bar.setAttribute('aria-valuetext', hms(t));
-    const n = D > 300 && D - t < 40 && now.meta.next?.();
+    const p = partNow(t);
+    if (p && skipB.dataset.kind !== p.kind) { skipB.dataset.kind = p.kind; skipB.replaceChildren(NAMES[p.kind], h('kbd', null, 'S')); }
+    skipB.hidden = !p;
+    const credits = now.parts?.outro && D - now.parts.outro.s < 600 && t >= now.parts.outro.s; // end credits known: offer the next one when they start
+    const n = D > 300 && (D - t < 40 || credits) && now.meta.next?.();
     if (n && upnext.hidden) upnext.replaceChildren(icon('next', 18), 'Next: ' + (n.meta.sub || n.meta.title));
     upnext.hidden = !n;
-    if (Date.now() - lastSave > 5000 && !video.paused) save();
+    if (Date.now() - lastSave > 5000 && (sp.remote ? sp.wantPlay : !video.paused)) save();
   }
   let dragging = false;
   setInterval(paint, 250);
   const at = (e) => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
-  const canSeek = () => now?.info?.duration > 0;
+  const canSeek = () => now?.info?.duration > 0 && !!sp.src;
   bar.addEventListener('pointermove', (e) => {
     if (!canSeek()) return;
     tip.textContent = hms(at(e) * now.info.duration);
@@ -437,15 +658,17 @@ const Player = (() => {
     if (!menu.hidden || !drawer.hidden) { menu.hidden = true; closeDrawer(); return; }
     toggle();
   });
-  root.addEventListener('dblclick', (e) => { if (isFull() && (e.target === video || e.target === root)) api.call('fullscreen'); });
+  root.addEventListener('dblclick', (e) => { if (isFull() && !small.on && (e.target === video || e.target === root || e.target === waiting.still)) api.call('fullscreen'); });
 
   function menuToggle(which) {
     poke();
     if (!menu.hidden && menu.dataset.which === which) { menu.hidden = true; return; }
     closeDrawer();
+    if (which === 'more') api.call('downloads').then((l) => { saved = l; if (!menu.hidden && menu.dataset.which === 'more') morePanel(); }).catch(() => {});
+    if (which === 'cast') { cast.looking = true; api.call('cast:look').catch((e) => { cast.looking = false; toast(e.message); }); }
     menu.dataset.which = which;
     menu.className = 'pmenu ' + which;
-    ({ subs: subsPanel, audio: audioPanel, speed: speedPanel, quality: qualityPanel })[which]();
+    ({ subs: subsPanel, audio: audioPanel, speed: speedPanel, quality: qualityPanel, cast: castPanel, more: morePanel })[which]();
     menu.hidden = false;
     for (const l of menu.querySelectorAll('.plist')) { const on = l.querySelector('.on'); if (on) l.scrollTop = on.offsetTop - l.offsetTop - 60; }
   }
@@ -515,7 +738,8 @@ const Player = (() => {
   }
   api.on('subs', ({ sid, n, cues }) => {
     if (!now?.info || sid !== now.info.sid || +n !== sp.gen || outside.at >= 0) return;
-    addCues(cues, sp.sub >= 0); // kept while hidden, so turning them back on is instant
+    const have = new Set([...(track.cues || [])].map((c) => c.startTime.toFixed(1) + c.text)); // the stretch loaded behind can repeat one
+    addCues(cues.filter((c) => !have.has(c.s.toFixed(1) + c.t)), sp.sub >= 0); // kept while hidden, so turning them back on is instant
   });
 
   function closeDrawer() { drawer.hidden = true; drawerGrid?.destroy(); drawerGrid = null; }
@@ -569,6 +793,7 @@ const Player = (() => {
     if (!isFull()) return false;
     if (e.key === 'Escape') {
       if (!menu.hidden || !drawer.hidden) { menu.hidden = true; closeDrawer(); }
+      else if (small.on) small(false);
       else if (root.classList.contains('fs')) api.call('fullscreen', false);
       else mini(true);
       return true;
@@ -576,8 +801,10 @@ const Player = (() => {
     if (e.target === vol && e.key.startsWith('Arrow')) return false;
     const live = now.ref.kind === 'live';
     const fn = {
+      s: () => skipPart(),
+      i: () => small(!small.on), I: () => window.Pip?.toggle(), z: fitNext,
       ' ': toggle, k: toggle, ArrowLeft: () => skip(-10), ArrowRight: () => skip(10), j: () => skip(-30), l: () => skip(30),
-      f: () => api.call('fullscreen'), F11: () => api.call('fullscreen'), n: next,
+      f: fullScreen, F11: fullScreen, n: next,
       m: mute, c: toggleSubs, g: () => !live && nudge(-0.5), h: () => !live && nudge(0.5),
       '-': () => subSize(-10), '=': () => subSize(10), '[': () => !live && faster(-1), ']': () => !live && faster(1),
       // Holding the key stops at 100%; going louder than that takes separate presses.
@@ -596,7 +823,7 @@ const Player = (() => {
     document.body.classList.toggle('fs', on);
     fullB.replaceChildren(icon(on ? 'exit' : 'full', 30));
   });
-  api.on('minimized', () => { if (now && App.settings.pauseMin && sp.src && sp.wantPlay) toggle(); });
+  api.on('minimized', () => { if (now && !sp.remote && App.settings.pauseMin && sp.src && sp.wantPlay) toggle(); });
   window.addEventListener('beforeunload', () => save());
-  return { restyle, setDock, full: () => mini(false), play, stop, key, isFull, active: () => now, sp, video };
+  return { restyle, setDock, full: () => mini(false), shrink: () => mini(true), play, stop, key, isFull, active: () => now, sp, video };
 })();

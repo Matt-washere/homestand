@@ -137,13 +137,13 @@ const App = (() => {
     Player.play({ kind: 'live', id: c.id }, { use: page === 'sports' || gameOpen ? 'sports' : 'live', docked, title: c.name, sub: prog(c)?.t || '', logo: c.logo, cat, fav: c.fav, prog: () => prog(c) });
   }
   // pick: the source chosen from an add-on. Left out, the last choice for that title is matched again.
-  const playMovie = (m, at, pick) => Player.play({ kind: 'movie', id: m.id, pick, runtime: m.runtime }, { title: m.name, sub: m.year || '', logo: m.logo }, at);
+  const playMovie = (m, at, pick) => Player.play({ kind: 'movie', id: m.id, pick, runtime: m.runtime }, { title: m.name, sub: m.year || '', logo: m.logo, art: m.titleArt }, at);
   const epLabel = (e) => `S${e.s} E${e.e}${e.title ? ' · ' + e.title : ''}`;
   function episode(show, i, pick) {
     const e = show.eps[i];
     return e && !e.soon && {
       ref: { kind: 'episode', id: e.id, show: show.id, s: e.s, e: e.e, pick, runtime: show.runtime },
-      meta: { title: show.name, sub: epLabel(e), logo: show.logo, still: e.logo, next: () => episode(show, i + 1) }
+      meta: { title: show.name, sub: epLabel(e), logo: show.logo, still: e.logo, art: show.titleArt, next: () => episode(show, i + 1) }
     };
   }
   const playEpisode = (show, i, at, pick) => { const x = episode(show, i, pick); if (x) Player.play(x.ref, x.meta, at); else toast(`This episode comes out ${new Date(show.eps[i].soon).toLocaleDateString([], { dateStyle: 'medium' })}.`); };
@@ -238,6 +238,7 @@ const App = (() => {
         more && h('button.seeall', { onclick: more }, 'See all', icon('right', 16))), strip);
   }
   async function home() {
+    if (Now) { Now.page(); return; }
     const games = h('div');
     let banner = null;
     let showGames = false;
@@ -460,17 +461,93 @@ const App = (() => {
     if (!findJump) window.TV?.type(box); // a voice search already has its words
   }
 
+  // ---- downloaded, in the Library on the PC ----
+  const bytes = (n) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(0, Math.round(n / 1e6))} MB`);
+  const order = (a, b) => (a.ref.show && a.ref.show === b.ref.show ? a.ref.s - b.ref.s || a.ref.e - b.ref.e : 0);
+  let savedList = [];
+  // Everything here comes from the PC itself, so it works without a connection. The next episode is the next one downloaded.
+  function savedItem(x) {
+    return { ref: x.ref, meta: { title: x.title, sub: x.sub, logo: x.pics.logo || x.logo, still: x.pics.still, art: x.pics.art || x.art, next: () => {
+      const n = savedList.filter((y) => y.state === 'done' && !y.gone && y.ref.show && y.ref.show === x.ref.show && order(x, y) < 0).sort(order)[0];
+      return n ? savedItem(n) : null;
+    } } };
+  }
+  function savedPlay(x) {
+    const { ref, meta } = savedItem(x);
+    Player.play(ref, meta, x.seen && !x.seen.done && x.seen.pos > 20 ? x.seen.pos : 0);
+  }
+  const savedWords = (x) => (x.gone ? 'The file is missing. It may have been moved or deleted.' : x.state === 'failed' ? x.error
+    : x.state === 'done' ? [bytes(x.size), x.seen && (x.seen.done ? 'Watched' : x.seen.pos > 20 && `${hms(x.seen.dur - x.seen.pos)} left`)].filter(Boolean).join(' · ')
+      : [x.state === 'paused' ? 'Paused' : x.state === 'waiting' ? x.why || 'Waiting its turn' : 'Downloading', x.got > 0 && (x.size ? `${bytes(x.got)} of ${bytes(x.size)}` : bytes(x.got))].filter(Boolean).join(' · '));
+  function savedView() {
+    const el = h('div.dlist');
+    const does = (x, what) => api.call('download:do', { id: x.id, what }).catch((e) => toast(e.message));
+    const tool = (name, label, fn) => h('button.dbtn', { title: label, 'aria-label': label, onclick: fn }, icon(name, 18));
+    let shape = '';
+    const show = (list) => {
+      savedList = list;
+      // Groups a show's episodes, in order, where its newest download is.
+      const seen = new Set();
+      const rows = list.flatMap((x) => { const k = x.ref.show || x.ref.id; if (seen.has(k)) return []; seen.add(k); return list.filter((y) => (y.ref.show || y.ref.id) === k).sort(order); });
+      const now = JSON.stringify(rows.map((x) => [x.id, x.state, x.gone, x.error, Object.keys(x.pics).length, x.seen?.done]));
+      if (now !== shape) {
+        shape = now;
+        el.replaceChildren(...(rows.length ? rows.map((x) => {
+          const ready = x.state === 'done' && !x.gone;
+          const row = h('div.drow', null,
+            h('button.dhit', { disabled: !ready, onclick: () => savedPlay(savedList.find((y) => y.id === x.id) || x) },
+              h('span.dart' + (x.pics.still ? '.wide' : ''), null, art(x.pics.still || x.pics.logo || x.logo, x.title, 'dimg'), ready && h('span.pplay', null, icon('play', 20))),
+              h('span.dtext', null, h('b', null, x.title), x.sub && h('span', null, x.sub), h('small'), x.state !== 'done' && h('span.pbar', null, h('i')))),
+            (x.state === 'going' || x.state === 'waiting') && tool('pause', 'Pause this download', () => does(x, 'pause')),
+            x.state === 'paused' && tool('play', 'Carry on downloading', () => does(x, 'resume')),
+            x.state === 'failed' && h('button.btn', { onclick: () => does(x, 'resume') }, 'Try again'),
+            ready && tool('list', 'Show the file in its folder', () => api.call('download:folder', { id: x.id })),
+            tool('close', x.state === 'done' ? 'Delete this download' : 'Cancel this download', () => remove(x)));
+          row.dataset.id = x.id;
+          return row;
+        }) : [h('div.empty', null, 'Movies and episodes you download play here without a connection. While one is playing, open the ⋮ menu and choose “Download this video”.')]));
+      }
+      for (const row of el.children) {
+        const x = list.find((y) => y.id === row.dataset.id);
+        if (!x) continue;
+        row.querySelector('small').textContent = savedWords(x);
+        const bar = row.querySelector('.dtext .pbar i');
+        if (bar) bar.style.width = `${x.size ? x.got / x.size * 100 : 0}%`;
+      }
+    };
+    function remove(x) {
+      const close = () => sheet.close();
+      sheet.replaceChildren(h('h2', null, x.state === 'done' ? 'Delete this download?' : 'Cancel this download?'), h('p', null, `${[x.title, x.sub].filter(Boolean).join(', ')} will be deleted from this PC.`),
+        h('div.row', null, h('button.btn.primary', { onclick: () => { close(); does(x, 'remove'); } }, x.state === 'done' ? 'Delete' : 'Cancel download'), h('button.btn', { onclick: close }, 'Keep it')));
+      sheet.showModal();
+    }
+    el.show = show;
+    return el;
+  }
+  let savedOn = null; // the list on screen
+  api.on('downloads', (list) => { if (savedOn?.isConnected) savedOn.show(list.map((x) => ({ ...x, seen: savedList.find((y) => y.id === x.id)?.seen }))); });
+
   // ---- library ----
   async function mylist() {
     let only = last.mylist || '';
     const draw = async () => {
-      const d = await call('library');
+      const saved = TV ? [] : await api.call('downloads').catch(() => []);
+      savedList = saved;
+      if (page !== 'mylist' || document.querySelector('.details')) return;
+      const d = only === 'saved' ? await Promise.race([api.call('library').catch(() => ({ fav: [], liked: [] })), new Promise((ok) => setTimeout(ok, 1500, { fav: [], liked: [] }))]) : await call('library');
       if (page !== 'mylist' || document.querySelector('.details')) return;
       const top = view.firstChild?.scrollTop || 0;
       const chips = h('div.chips');
       const grid = h('div.pgrid');
+      const down = TV ? null : savedView();
+      const folder = h('button.btn', { title: 'Where new downloads are kept', onclick: async () => { const p = await call('download:folder', { choose: true }); toast(`New downloads go to ${p}`); } }, 'Change folder');
       const paint = () => {
-        chips.replaceChildren(...[['', 'All'], ['series', 'TV shows'], ['movie', 'Movies'], (d.fav.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked']].filter(Boolean).map(([k, t]) => h('button.chip' + (only === k ? '.on' : ''), { onclick: () => { only = k; remember('mylist', k); paint(); } }, t)));
+        chips.replaceChildren(...[['', 'All'], ['series', 'TV shows'], ['movie', 'Movies'], (d.fav.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked'], !TV && ['saved', 'Downloaded']].filter(Boolean).map(([k, t]) => h('button.chip' + (only === k ? '.on' : ''), { onclick: () => { only = k; remember('mylist', k); paint(); } }, t)));
+        const mine = !TV && only === 'saved';
+        folder.hidden = down.hidden = !mine;
+        grid.hidden = mine;
+        savedOn = mine ? down : null;
+        if (mine) { down.show(savedList); return; }
         const list = only === 'liked' ? d.liked.filter((x) => !TV || d.fav.some((y) => y.id === x.id)) : d.fav.filter((x) => !only || (only === 'anime' ? x.anime : x.kind === only && !x.anime));
         // Shows with new episodes float to the top.
         list.sort((a, b) => (b.fresh || 0) - (a.fresh || 0));
@@ -479,7 +556,7 @@ const App = (() => {
       paint();
       if (TV) view.replaceChildren(h('div.page.lib', null, h('header.bar1', null, h('h1', null, 'Library'), chips), grid));
       else view.replaceChildren(h('div.page', null, h('header.bar1', null, h('h1', null, 'Library'), h('div.grow'), h('button.btn', { onclick: () => go('vod') }, 'Browse movies & TV')),
-        h('header.bar1', null, h('h2', null, 'Saved'), chips), grid)); // what's being watched is on Home and in Movies & TV
+        h('header.bar1', null, h('h2', null, 'Saved'), chips, h('div.grow'), folder), grid, down)); // what's being watched is on Home and in Movies & TV
       view.firstChild.scrollTop = top;
     };
     refreshPage = draw;
@@ -600,7 +677,7 @@ const App = (() => {
         const a = Math.max(p.s, from);
         const b = Math.min(p.e, from + SPAN);
         const on = p.s <= Date.now() && p.e > Date.now();
-        const b1 = h('button.gp' + (on ? '.on' : '') + (p.e <= Date.now() ? '.past' : ''), {
+        const b1 = h('button.gp' + (on ? '.on' : '') + (p.e <= Date.now() ? '.past' : '') + (window.Remind?.has(Remind.progKey(c, p)) ? '.remind' : ''), {
           style: `left:${pos(a)}%;width:calc(${(b - a) / SPAN * 100}% - 4px)`, 'data-s': String(p.s), 'data-e': String(p.e), 'aria-label': `${p.t}, ${clock(p.s)} to ${clock(p.e)}, ${c.name}`,
           onfocus: see(p), onmouseenter: see(p), onclick: () => (p.s > Date.now() ? programme(c, p) : tune(c))
         }, h('b', null, p.t));
@@ -804,8 +881,16 @@ const App = (() => {
     if (!sheet.open) sheet.showModal();
   }
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
+  // The TV can be reminded when a program or game starts (tv-remind.js).
+  const remindBtn = (make) => {
+    if (!window.Remind) return null;
+    const r = make();
+    if (!(r.s > Date.now())) return null;
+    const b = h('button.btn', { onclick: () => { const on = Remind.toggle(r); Remind.said(on, r); b.replaceChildren(icon('bell', 18), on ? 'Cancel reminder' : 'Remind me'); sheet.addEventListener('close', () => refreshPage?.(), { once: true }); } }, icon('bell', 18), Remind.has(r.key) ? 'Cancel reminder' : 'Remind me');
+    return b;
+  };
   const programme = (c, p) => openSheet(h('h2', null, p.t), h('p.dim', null, `${c.name} · ${new Date(p.s).toLocaleDateString([], { weekday: 'long' })}, ${clock(p.s)} – ${clock(p.e)}`),
-    p.d && h('p', null, p.d), h('button.btn', { onclick: () => { sheet.close(); playLive(c); } }, 'Watch this channel now'));
+    p.d && h('p', null, p.d), h('div.row', null, h('button.btn', { onclick: () => { sheet.close(); playLive(c); } }, 'Watch this channel now'), remindBtn(() => Remind.forProg(c, p))));
 
   // ---- sports ----
   const ymd = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
@@ -814,7 +899,7 @@ const App = (() => {
   function gameCard(g) {
     const when = g.state === 'pre' ? clock(g.start) : g.detail;
     return about(h('button.game.' + g.state, { onclick: () => gameSheet(g) },
-      h('div.gtop', null, h('span', null, g.leagueName), h('span.gstate', null, when)),
+      h('div.gtop', null, h('span', null, g.leagueName), h('span.gstate', null, window.Remind?.has(Remind.gameKey(g)) && icon('bell', 14), when)),
       g.teams.length ? g.teams.map((t) => h('div.team' + (g.state === 'post' && !t.win ? '.lost' : ''), null, art(t.logo, t.abbr, 'tlogo'),
         h('span.tname', null, t.rank ? h('small', null, t.rank + ' ') : null, t.name), h('b', null, t.score || (g.state === 'pre' ? h('small', null, t.rec) : ''))))
         : h('div.evname', null, g.name),
@@ -834,7 +919,8 @@ const App = (() => {
     gameOpen = true;
     const box = h('div.chanlist', null, h('div.spin.inline'));
     const title = g.teams.length ? g.teams.map((t) => t.full).join(' vs. ') : g.name;
-    openSheet(h('h2', null, title), h('p.dim', null, [g.leagueName, g.state === 'pre' ? `${new Date(g.start).toLocaleDateString([], { weekday: 'long' })} ${clock(g.start)}` : g.detail, g.nets.join(', ')].filter(Boolean).join(' · ')), box);
+    openSheet(h('h2', null, title), h('p.dim', null, [g.leagueName, g.state === 'pre' ? `${new Date(g.start).toLocaleDateString([], { weekday: 'long' })} ${clock(g.start)}` : g.detail, g.nets.join(', ')].filter(Boolean).join(' · ')),
+      g.state === 'pre' && remindBtn(() => Remind.forGame(g)), box);
     const item = (c) => liveRow(c, [c.why, prog(c)?.t].filter(Boolean).join(' · '));
     let sig = null;
     const show = async (checking, at) => {
@@ -882,6 +968,7 @@ const App = (() => {
     let day = new Date();
     let only = '';
     let games = [];
+    let nets = null; // the networks and RedZone feeds, once found
     const pinned = h('div.pinned');
     const days = h('div.days');
     const chips = h('div.chips');
@@ -900,7 +987,9 @@ const App = (() => {
     const list = () => {
       const show = games.filter((g) => !only || g.league === only).sort(byState);
       const part = (name, st) => { const l = show.filter((g) => g.state === st); return l.length ? [h('h2', null, name), h('div.ggrid', null, l.map(gameCard))] : []; };
-      body.replaceChildren(...(show.length ? [...part('Live now', 'in'), ...part('Coming up', 'pre'), ...part('Final', 'post')] : [h('div.empty', null, 'No games on this day in the leagues you follow.')]));
+      // RedZone sits in the NFL tab for anyone who hasn't pinned it to the top.
+      const zone = only === 'nfl' && nets && !nets.redzone.length && nets.feeds?.length ? [h('div.strip.rzrow', null, redzoneCard(nets.feeds))] : [];
+      body.replaceChildren(...zone, ...(show.length ? [...part('Live now', 'in'), ...part('Coming up', 'pre'), ...part('Final', 'post')] : [h('div.empty', null, 'No games on this day in the leagues you follow.')]));
     };
     const load = async (silent) => {
       const want = ymd(day);
@@ -917,6 +1006,9 @@ const App = (() => {
     const pins = async () => {
       const n = await api.call('sports:networks').catch(() => null);
       if (!n || page !== 'sports') return;
+      const first = !nets;
+      nets = n;
+      if (first && only === 'nfl') list();
       const x = pinned.querySelector('.strip')?.scrollLeft || 0;
       pinned.replaceChildren(...[...(n.redzone.length ? [redzoneCard(n.redzone)] : []), n.networks.length > 0 && h('div.strip.nets', null, n.networks.map((c) => h('button.net', { title: c.name, onclick: () => playLive(c, c.cat) },
         art(c.logo, c.label, 'nlogo'), h('b', null, c.label), h('small', null, prog(c)?.t || ''))))].filter(Boolean));
@@ -1038,6 +1130,10 @@ const App = (() => {
     Settings.save({ zoom: z });
     toast(`Interface size ${Math.round(z * 100)}%`);
   }
+  const Now = !TV && window.makeNow ? window.makeNow({
+    view, call, go, row, contCard, channelCard, tagged, gameCard, gameSheet, redzoneCard, byState, ymd, prog, peek, watch, details, remember, every, sheet, openSheet,
+    page: () => page, state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
+  }) : null;
   const PAGES = { home, live: channels, guide, sports, vod, mylist, search, settings: Settings.page };
 
   // ---- app-wide ----

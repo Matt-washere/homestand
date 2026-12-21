@@ -20,14 +20,20 @@ const DEFAULTS = {
   zoom: 1,
   blurNew: false,        // blur pictures of episodes not watched yet
   pauseMin: false,       // pause when the window is minimized
+  matchRate: true,       // TV: switch the screen's refresh rate to suit a film
   homeRows: { sports: 'auto', live: 'auto', vod: 'auto' }, // auto, show or hide
   ffmpegDir: '',
+  downloadDir: '',       // empty is the Homestand folder in Videos
+  smallBox: null,        // where the small always-on-top window was last
   backupDir: '',         // folder for automatic daily backups; empty is off
   backupLinks: true,     // put playlist logins and add-on links in backups
   guideBackup: true,     // fill holes in the provider's TV guide from a free US one
+  skipLookup: true,      // ask IntroDB where an episode's intro and recap are
+  introListen: true,     // PC: recognise intros by their sound (heard.js)
   area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
   nav: ['home', 'sports', 'guide', 'vod', 'search'], // sidebar order
   navHidden: [],
+  teams: [],             // favorite teams: [{ key, name, logo }]
   leagues: ['nfl', 'ncaaf', 'nba', 'ncaam', 'mlb', 'nhl', 'epl', 'mls', 'ucl', 'ufc', 'f1'],
   sportsExtra: ['redzone', 'golf', 'tennis'] // channels on the Sports page that don't follow from a league
 };
@@ -69,7 +75,7 @@ function save(patch) {
   for (const s of settings.sources) if (!s.id) s.id = crypto.randomBytes(4).toString('hex');
   const out = { ...settings };
   if (safeStorage.isEncryptionAvailable()) {
-    for (const k of SECRET) out[k] = safeStorage.encryptString(JSON.stringify(settings[k])).toString('base64');
+    for (const k of SECRET) out[k] = safeStorage.encryptString(JSON.stringify(settings[k] ?? null)).toString('base64');
   }
   writeJson(file('settings.json'), out);
   return settings;

@@ -250,8 +250,8 @@ function match(raw, pick, video) {
   const same = pick.video === video && pick.file && ok.find((x) => nameOf(x.s) === pick.file);
   return same || (pick.group && ok.find((x) => groupOf(x.s) === pick.group)) || null;
 }
-async function choose(ref) {
-  const pick = store.getState().picks[ref.show || ref.id];
+async function choose(ref, kept) {
+  const pick = kept || store.getState().picks[ref.show || ref.id];
   if (!pick) return null;
   const raw = await streams({ addon: pick.addon, ref }).catch(() => []);
   return match(raw, pick, ref.id);
@@ -278,9 +278,10 @@ function cleanHeaders(h) {
   return out;
 }
 
-async function resolve(ref) {
+// kept: the source to find again, in place of the one last used for this title.
+async function resolve(ref, kept) {
   let n = ref.pick;
-  if (!n) { const hit = await choose(ref); n = hit && hit.n; }
+  if (!n) { const hit = await choose(ref, kept); n = hit && hit.n; }
   const f = n && found.get(n);
   if (!f || f.ref.id !== ref.id) throw new Error('PICK_SOURCE');
   if (!isWeb(f.s.url)) throw new Error("Homestand can't play this kind of source.");
@@ -340,6 +341,7 @@ async function findSubs(what, target) {
   return { more, list: offered.map((s, n) => ({ n, lang: str(s.lang, 40), from: s.from, title: str(s.subtitleFileName || s.movieReleaseName || s.title, 160) })) };
 }
 
+const offeredNow = () => offered.map((s) => ({ lang: str(s.lang, 40), title: str(s.subtitleFileName || s.movieReleaseName || s.title, 160), from: str(s.from, 80) }));
 function parseSubs(text) {
   const t = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   // SRT times use a comma where WebVTT uses a dot. Split on the cue's own number and time, as some files lack blank lines.
@@ -386,4 +388,4 @@ function tidy() {
   for (const id of Object.keys(st.picks)) if (!keep.has(id)) delete st.picks[id];
 }
 
-module.exports = { uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, episodes, countEpisodes, counts, streamers, streams, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };
+module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, episodes, countEpisodes, counts, streamers, streams, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };
