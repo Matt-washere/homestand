@@ -18,7 +18,6 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm test
       - name: Add FFmpeg
         shell: pwsh
         run: |
@@ -31,6 +30,7 @@ jobs:
           Copy-Item "$src/LICENSE*" vendor/ffmpeg
           & vendor/ffmpeg/ffmpeg.exe -hide_banner -version
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg does not run' }
+      - run: npm test
       - run: npm run test:live
       - run: npm run dist
       - name: Publish
