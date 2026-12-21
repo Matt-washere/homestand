@@ -1,6 +1,6 @@
 'use strict';
 const test = require('node:test'); const assert = require('node:assert'); const Module = require('module');
-const load = Module._load; Module._load = (r, ...a) => (r === 'electron' ? { app: { getPath: () => require('os').tmpdir() + '/homestand-unit' }, safeStorage: { isEncryptionAvailable: () => false } } : load(r, ...a));
+const path = require('node:path'); const fs = require('node:fs'); const os = require('node:os'); const load = Module._load; Module._load = (r, ...a) => (r === 'electron' ? { app: { getPath: () => require('os').tmpdir() + '/homestand-unit' }, safeStorage: { isEncryptionAvailable: () => false } } : load(r, ...a));
 const pl = require('../src/main/playlist'); const epg = require('../src/main/epg'); const sports = require('../src/main/sports'); const media = require('../src/main/media');
 
 test('titles keep commas and quoted commas', () => {
@@ -313,4 +313,77 @@ test('Trakt: watching is reported, and the sign-in is renewed once and survives 
     for (let i = 0; i < 50 && seen.length < 2; i++) await new Promise((ok) => setTimeout(ok, 20));
     assert.deepEqual(seen.map(([u, a, b]) => [u, a, b.show.ids.imdb, b.episode, b.progress]), [['/scrobble/start', 'Bearer new', 'tt0903747', { season: 2, number: 4 }, 10], ['/scrobble/stop', 'Bearer new', 'tt0903747', { season: 2, number: 4 }, 95]]);
   } finally { store.save({ trakt: was }); delete process.env.HOMESTAND_TRAKT_API; srv.close(); }
+});
+
+test('live TV kept for rewinding: reads back what was fed, forgets the oldest, and cleans up', async () => {
+  const { spawnSync } = require('child_process'); const fs = require('fs'); const path = require('path');
+  const rw = require('../src/main/rewind'); const { initLength } = require('../src/renderer/boxes');
+  const r = spawnSync(path.join(__dirname, '..', 'vendor', 'ffmpeg', 'ffmpeg.exe'), ['-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-f', 'lavfi', '-i', 'sine=440', '-t', '40', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-pix_fmt', 'yuv420p', '-c:a', 'aac',
+    '-movflags', '+empty_moov+default_base_moof+frag_discont+negative_cts_offsets+frag_keyframe', '-frag_duration', '400000', '-f', 'mp4', 'pipe:1'], { maxBuffer: 1e9 });
+  const all = r.stdout; const head = initLength(all); assert.ok(head > 0, String(r.stderr));
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'homestand-rewind-')); rw.setFolder(path.join(dir, 'live')); assert.ok(rw.room() > 0);
+  const k = new rw.Rewind({ most: 1e9, seconds: 20, fileSize: 1e5 }); assert.equal(k.begin(), 0);
+  for (let i = 0; i < all.length; i += 7919) k.feed(all.subarray(i, i + 7919));
+  await k.writing;
+  assert.ok(k.to > 38 && k.to - k.from <= 20.5, `${k.from} to ${k.to}`);
+  assert.ok(k.pieces.every((p) => !p.data), 'on disk, not in memory');
+  assert.ok(fs.readdirSync(path.join(dir, 'live')).length <= k.files.length, 'old files are gone');
+  const n = k.find(30); const p = k.pieces.find((x) => x.n === n); assert.ok(p.key && p.t <= 30 && p.t > 27, `starts at ${p.t}`);
+  k.end('');
+  const got = []; for await (const d of k.read(n, () => false)) got.push(d);
+  assert.ok(got[0].equals(all.subarray(0, head)), 'the header comes first');
+  const body = Buffer.concat(got.slice(1)); assert.ok(all.includes(body), 'the same bytes, in order');
+  assert.ok(k.begin() >= k.to + 0.5, 'a new run carries on after what is there');
+  const slow = k.read(0, () => false); await slow.next(); const next = await slow.next(); assert.ok(next.value.length, 'reading from a part that is gone starts at the oldest there is'); await slow.return();
+  await k.close(); assert.deepEqual(fs.readdirSync(path.join(dir, 'live')), []);
+  rw.clear(); fs.rmSync(dir, { recursive: true });
+});
+
+test('an intro is recognised from fingerprints the TV sends a bit at a time', () => {
+  const heard = require('../src/main/heard');
+  let q = 11;
+  const r = () => (q = (q * 48271) % 2147483647);
+  const noise = (n) => Array.from({ length: n }, () => (r() * 2) >>> 0);
+  const at = (s) => Math.round(s / heard.STEP);
+  const theme = noise(at(40));
+  const episode = (s) => [...noise(at(s)), ...theme, ...noise(at(200))];
+  const file = path.join(os.tmpdir(), 'homestand-heard-test.json'); fs.rmSync(file, { force: true }); heard.setFile(file); // what an earlier run learned would give it away
+  heard.learn('tt1|any', [{ id: 'e2', fp: episode(60), intro: { s: 60, e: 100 } }]);
+  let found = null;
+  heard.start({ sid: 'x', key: 'tt1|any', id: 'e1', tell: (i) => { found = i; } });
+  const all = episode(95);
+  const piece = { from: 0, fp: [] };
+  heard.hand('other', { from: 0, fp: all }); // someone else's
+  assert.equal(found, null);
+  while (!found && piece.fp.length < all.length) { piece.fp.push(...all.slice(piece.fp.length, piece.fp.length + 32)); heard.hand('x', piece); }
+  assert.ok(Math.abs(found.s - 95) < 0.5 && Math.abs(found.e - 135) < 0.5, JSON.stringify(found));
+  assert.ok(piece.fp.length * heard.STEP < 95 + 12, 'a few seconds of the theme are enough');
+  heard.stop();
+});
+
+test('shared code only uses patterns the TV can load', () => {
+  // Node on Android has no language data. One \p{...} pattern in a file and the app can't start.
+  const dir = path.join(__dirname, '..', 'src', 'main');
+  for (const f of fs.readdirSync(dir)) if (f !== 'mine.js') assert.ok(!/\/[^/\n]*\\p\{\w[^/\n]*\/\w*u/.test(fs.readFileSync(path.join(dir, f), 'utf8')), f);
+});
+
+test('the Windows app only takes an update that is newer and has a fingerprint', () => {
+  const { read, newer } = require('../src/main/update');
+  assert.ok(newer('v1.10.0', '1.9.9') && newer('2.0.0', '1.9.9') && !newer('1.7.0', '1.7.0') && !newer('v1.6.9', '1.7.0') && !newer('nightly', '1.7.0'));
+  const url = 'https://github.com/Matt-washere/homestand/releases/download/v1.8.0/Homestand-Setup-1.8.0.exe';
+  const rel = (asset, more) => ({ tag_name: 'v1.8.0', body: '- One **new** thing\n- Another\n\nDownload it below.', assets: [{ name: 'Homestand-Shield.apk' }, { name: 'Homestand-Setup-1.8.0.exe', size: 2e8, digest: 'sha256:' + 'a'.repeat(64), browser_download_url: url, ...asset }], ...more });
+  assert.deepEqual(read(rel(), '1.7.0'), { version: '1.8.0', size: 2e8, sha256: 'a'.repeat(64), url, notes: ['One new thing', 'Another'] });
+  assert.equal(read(rel(), '1.8.0'), null); assert.equal(read(rel({ digest: null }), '1.7.0'), null); assert.equal(read(rel({}, { draft: true }), '1.7.0'), null);
+  assert.equal(read(rel({ browser_download_url: 'https://example.test/Homestand-Setup-1.8.0.exe' }), '1.7.0'), null); assert.equal(read(null, '1.7.0'), null);
+});
+
+test('subtitles come on by themselves only when asked to', () => {
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'dom.js'), 'utf8');
+  const langName = (l) => ({ en: 'English', eng: 'English', ja: 'Japanese', jpn: 'Japanese', es: 'Spanish' }[l] || l);
+  const { wantSubs } = new Function('langName', code.slice(code.indexOf('function wantSubs'), code.indexOf('function h(tag')) + 'return { wantSubs };')(langName);
+  const au = (...l) => l.map((lang, index) => ({ index, lang, title: '' })); const s = { subLang: 'en', subLang2: '', subWhen: 'foreign' };
+  assert.equal(wantSubs({ audio: au('eng') }, s, -1), false); assert.equal(wantSubs({ audio: au('jpn'), anime: true }, s, -1), true);
+  assert.equal(wantSubs({ audio: au('jpn', 'eng'), anime: true }, s, 1), false); assert.equal(wantSubs({ audio: au('jpn', 'eng') }, s, 0), true);
+  assert.equal(wantSubs({ audio: au('') }, s, -1), false); assert.equal(wantSubs({ audio: au('und'), anime: true }, s, -1), true); assert.equal(wantSubs({ audio: au(''), anime: true, dub: true }, s, -1), false);
+  assert.equal(wantSubs({ audio: au('eng') }, { ...s, subWhen: '' }, -1), true); assert.equal(wantSubs({ audio: au('jpn') }, { ...s, subWhen: 'off' }, -1), false);
 });

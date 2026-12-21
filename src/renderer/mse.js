@@ -33,107 +33,6 @@ function codecString(init) {
   return out.join(',');
 }
 
-// Length of ftyp+moov once fully received, else 0.
-function initLength(buf) {
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  let o = 0;
-  while (o + 8 <= buf.length) {
-    const n = dv.getUint32(o);
-    if (n < 8 || o + n > buf.length) return 0;
-    const type = String.fromCharCode(...buf.subarray(o + 4, o + 8));
-    o += n;
-    if (type === 'moov') return o;
-  }
-  return 0;
-}
-
-// Cuts the stream into whole fragments (moof + mdat), so something else can be put in the buffer between two of them.
-class Fragments {
-  constructor() { this.parts = []; this.size = 0; this.need = 8; }
-  // Returns the fragments completed by this piece, if any.
-  push(piece) {
-    this.parts.push(piece);
-    this.size += piece.length;
-    if (this.size < this.need) return [];
-    const j = join(this.parts);
-    const dv = new DataView(j.buffer, j.byteOffset, j.byteLength);
-    const out = [];
-    let cut = 0;
-    let o = 0;
-    let need = 8;
-    while (o + 8 <= j.length) {
-      const n = dv.getUint32(o);
-      if (n < 8) { o = j.length; out.push(j.subarray(cut)); cut = o; break; } // not something ffmpeg writes: pass it on as it is
-      if (o + n > j.length) { need = o + n; break; }
-      const mdat = dv.getUint32(o + 4) === 0x6d646174;
-      o += n;
-      need = o + 8;
-      if (mdat) { out.push(j.subarray(cut, o)); cut = o; }
-    }
-    this.parts = cut < j.length ? [j.slice(cut)] : [];
-    this.size = j.length - cut;
-    this.need = Math.max(8, need - cut);
-    return out;
-  }
-  rest() { const j = join(this.parts); this.parts = []; this.size = 0; return j; }
-}
-function join(parts) {
-  if (parts.length === 1) return parts[0];
-  const j = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
-  let o = 0;
-  for (const p of parts) { j.set(p, o); o += p.length; }
-  return j;
-}
-// The boxes directly inside buf[from, to): [type, start of contents, end]
-function boxes(buf, from = 0, to = buf.length) {
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  const out = [];
-  for (let o = from; o + 8 <= to;) { const n = dv.getUint32(o); if (n < 8) break; out.push([String.fromCharCode(...buf.subarray(o + 4, o + 8)), o + 8, Math.min(to, o + n)]); o += n; }
-  return out;
-}
-const inside = (buf, b, type) => (b ? boxes(buf, b[1], b[2]).filter((x) => x[0] === type) : []);
-// The picture track's number and clock, from the header.
-function pictureTrack(init) {
-  const dv = new DataView(init.buffer, init.byteOffset, init.byteLength);
-  const moov = boxes(init).find((b) => b[0] === 'moov');
-  for (const trak of inside(init, moov, 'trak')) {
-    const [mdia] = inside(init, trak, 'mdia');
-    const [hdlr] = inside(init, mdia, 'hdlr');
-    if (!hdlr || dv.getUint32(hdlr[1] + 8) !== 0x76696465) continue; // 'vide'
-    const [tkhd] = inside(init, trak, 'tkhd');
-    const [mdhd] = inside(init, mdia, 'mdhd');
-    return { id: dv.getUint32(tkhd[1] + (init[tkhd[1]] ? 20 : 12)), scale: dv.getUint32(mdhd[1] + (init[mdhd[1]] ? 20 : 12)) };
-  }
-  return null;
-}
-// When a fragment's first picture is shown and decoded, and whether it stands on its own.
-function firstPicture(frag, track) {
-  const dv = new DataView(frag.buffer, frag.byteOffset, frag.byteLength);
-  const moof = boxes(frag).find((b) => b[0] === 'moof');
-  for (const traf of inside(frag, moof, 'traf')) {
-    const [tfhd] = inside(frag, traf, 'tfhd');
-    if (dv.getUint32(tfhd[1] + 4) !== track.id) continue;
-    const [tfdt] = inside(frag, traf, 'tfdt');
-    const [trun] = inside(frag, traf, 'trun');
-    if (!tfdt || !trun) return null;
-    const hf = dv.getUint32(tfhd[1]) & 0xffffff;
-    let p = tfhd[1] + 8;
-    for (const [bit, n] of [[1, 8], [2, 4], [8, 4], [16, 4]]) if (hf & bit) p += n;
-    let flags = hf & 32 ? dv.getUint32(p) : 0;
-    const rf = dv.getUint32(trun[1]) & 0xffffff;
-    p = trun[1] + 8;
-    if (rf & 1) p += 4;
-    if (rf & 4) { flags = dv.getUint32(p); p += 4; }
-    if (rf & 0x100) p += 4;
-    if (rf & 0x200) p += 4;
-    if (rf & 0x400) { if (!(rf & 4)) flags = dv.getUint32(p); p += 4; }
-    const shift = rf & 0x800 ? dv.getInt32(p) : 0;
-    const dts = frag[tfdt[1]] ? Number(dv.getBigInt64(tfdt[1] + 4)) : dv.getUint32(tfdt[1] + 4);
-    return { pts: (dts + shift) / track.scale, dts: dts / track.scale, key: !(flags & 0x10000) };
-  }
-  return null;
-}
-
 // Sound and picture arrive together. For their own buffers, each gets a copy with the other's tables blanked out; where
 // the data sits doesn't change. In one buffer, sound starting a moment before the picture would cut the last pictures before a join.
 function trackIds(init) {
@@ -162,6 +61,8 @@ const BEHIND = { most: 40, paused: 150, step: 12 };
 // Live video arrives in uneven chunks. Playing right at the front edge means stopping whenever one is late,
 // so keep some seconds in hand, and more on a channel that has run dry before.
 const CUSHION = { start: 6, most: 22, step: 5 };
+// A kept channel can be watched from any moment of the last half hour. This close to the newest picture counts as live.
+const LIVE_EDGE = 10;
 
 class StreamPlayer {
   // on: { busy(bool, why), error(msg), ended(), playing(), still() }. why: 'seek' after a jump, 'load' otherwise.
@@ -184,6 +85,7 @@ class StreamPlayer {
     this.hop = false;
     Object.assign(this, { src, tc: false, retries: 0, audio: opts.audio ?? -1, sub: opts.sub ?? -1, quality: opts.quality ?? -1, sdr: opts.sdr ?? true, back: opts.tile ? 30 : src.live ? 90 : 900, front: src.live ? 60 : opts.tile ? 45 : 120, wantPlay: true, cushion: CUSHION.start });
     this.textSub = src.subs?.some((x) => x.index === this.sub && x.type === 'text') ? this.sub : -1;
+    this.kept = null; // { from, to, at }: how far back a live channel goes, and when that was known
     this.run(opts.start || 0);
   }
   stop() {
@@ -223,16 +125,24 @@ class StreamPlayer {
     this.v.pause();
   }
   takeBack(at) { this.remote = null; if (this.src) this.run(this.src.live ? 0 : at); }
+  // For a live channel that's being kept: where on its timeline the oldest and the newest picture are now.
+  range() { const k = this.kept; return k && k.to > k.from ? { from: k.from, to: k.to + Math.min(3, (Date.now() - k.at) / 1000) } : null; }
+  // Seconds behind live, beyond what every channel is.
+  late() { const r = this.range(); return r ? Math.max(0, r.to - this.time() - (this.cushion + 2)) : 0; }
   seek(t) {
     const s = this.src;
     if (!s) return;
     if (this.remote) { if (!s.live) this.remote.seek(Math.max(0, Math.min(t, (s.duration || 1e9) - 1))); return; }
     const b = this.v.buffered;
-    if (s.live) {
+    if (s.live && s.rewind && this.range()) {
+      const r = this.range();
+      if (t > r.to - LIVE_EDGE) { this.goLive(); return; }
+      t = Math.max(r.from + 1, t);
+    } else if (s.live) {
       if (b.length) this.v.currentTime = Math.max(b.start(0), Math.min(t, b.end(b.length - 1) - 1));
       return;
     }
-    t = Math.max(0, Math.min(t, (s.duration || 1e9) - 1));
+    if (!s.live) t = Math.max(0, Math.min(t, (s.duration || 1e9) - 1));
     if (this.target == null) {
       for (let i = 0; i < b.length; i++) if (t >= b.start(i) && t <= b.end(i) - 0.2) { if (t < this.v.currentTime) this.behind = true; this.hop = true; this.v.currentTime = t; return; }
       const f = this.filling;
@@ -250,7 +160,8 @@ class StreamPlayer {
   goLive() {
     const b = this.v.buffered;
     this.wantPlay = true;
-    if (this.done || !b.length) { this.run(0); return; }
+    const r = this.range();
+    if (this.done || !b.length || this.target != null || (r && b.end(b.length - 1) < r.to - LIVE_EDGE)) { this.target = null; this.run(0); return; }
     this.v.currentTime = Math.max(b.start(0), b.end(b.length - 1) - this.cushion);
     this.play();
   }
@@ -258,7 +169,7 @@ class StreamPlayer {
     this.wantPlay = true;
     if (this.remote) { this.remote.play(true); return; }
     if (this.target != null) return; // starts by itself on arriving
-    if (this.src?.live && this.done) this.run(0);
+    if (this.src?.live && this.done && !(this.src.rewind && this.ahead() > 1)) this.run(0);
     else if (!this.holding) this.v.play().catch(() => {});
   }
   pause() {
@@ -310,9 +221,9 @@ class StreamPlayer {
     clearTimeout(this.again);
     this.ctl?.abort();
     const ctl = this.ctl = new AbortController();
-    Object.assign(this, { done: false, primed: false, holding: false, firstAt: 0, dropped: null, target: s.live ? null : start, filling: null, behind: !!s.fill && start > 0, ready: null, edge: null, trimmed: false, rate: 0, heldOff: 0, remote: null });
+    Object.assign(this, { done: false, primed: false, holding: false, firstAt: 0, dropped: null, target: s.live && !(s.rewind && start > 0) ? null : start, filling: null, behind: !!s.fill && start > 0, ready: null, edge: null, trimmed: false, rate: 0, heldOff: 0, remote: null });
     this.busy(true);
-    if (!s.sidecar && !this.keepCues) for (const tr of v.textTracks) {
+    if (!s.sidecar && !this.keepCues && !(s.live && this.target != null)) for (const tr of v.textTracks) {
       tr.mode = 'hidden';
       for (const c of [...(tr.cues || [])]) tr.removeCue(c);
     }
@@ -401,7 +312,7 @@ class StreamPlayer {
   }
 
   ask(start, ctl) {
-    const q = new URLSearchParams({ start, audio: this.audio, sub: this.sub, quality: this.quality, sdr: this.sdr ? 1 : 0, tc: this.tc ? 1 : 0, hevc: HEVC_OK ? 1 : 0, n: this.gen });
+    const q = new URLSearchParams({ start, at: this.target ?? -1, audio: this.audio, sub: this.sub, quality: this.quality, sdr: this.sdr ? 1 : 0, tc: this.tc ? 1 : 0, hevc: HEVC_OK ? 1 : 0, n: this.gen });
     return fetch(`${this.src.base}?${q}`, { signal: ctl.signal });
   }
   // Everything the download had to give is in.
@@ -583,8 +494,8 @@ class StreamPlayer {
         this.firstAt = this.firstAt || Date.now();
         const got = b.end(0) - b.start(0);
         // Most channels send several seconds at once. Don't keep someone waiting long for one that doesn't.
-        if (got < this.cushion && !(got >= 2 && Date.now() - this.firstAt > 4000) && !this.done) return;
-        v.currentTime = b.start(0) + 0.05;
+        if (got < (this.target != null ? 2 : this.cushion) && !(got >= 2 && Date.now() - this.firstAt > 4000) && !this.done) return;
+        v.currentTime = Math.max(b.start(0) + 0.05, Math.min(this.target ?? 0, b.end(0) - 0.5));
       } else {
         let a = this.ahead();
         // Sound and picture rarely start on the same instant; hop over the sliver between them.

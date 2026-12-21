@@ -11,6 +11,7 @@ const Trailer = (() => {
   let state = -1; // YouTube's: 1 playing, 2 paused, 0 ended
   let at = 0;
   let back = null;
+  let after = null; // what to do when it closes
   let hello;
   let slow;
   const tell = (m) => frame?.contentWindow?.postMessage(JSON.stringify(m), '*');
@@ -32,9 +33,10 @@ const Trailer = (() => {
     clearTimeout(slow);
     slow = setTimeout(() => { if (state < 0) say(TV ? 'The trailer isn’t loading. Press Back to return.' : 'The trailer isn’t loading.'); }, 15000);
   }
-  async function open(id, name) {
+  async function open(id, name, then) {
     const urls = await api.call('vod:trailer', id).catch((e) => { toast(e.message); return []; });
-    if (!urls.length) { toast('No trailer was found.'); return; }
+    if (!urls.length) { toast('No trailer was found.'); then?.(); return; }
+    after = then || null;
     if (Player.active() && Player.sp?.wantPlay) Player.sp.pause(); // a channel or film in the corner
     key = id;
     left = [...urls];
@@ -55,6 +57,9 @@ const Trailer = (() => {
     box.replaceChildren(); // takes the player away, so nothing carries on in the background
     document.body.classList.remove('trailing');
     if (back?.isConnected) back.focus({ preventScroll: true });
+    const f = after;
+    after = null;
+    f?.();
     return true;
   }
   addEventListener('message', (e) => {

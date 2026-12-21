@@ -1,0 +1,4 @@
+Pause and rewind live TV, up to 30 minutes back
+Homestand can now update itself
+Subtitles can start off, or come on only when the sound is in another language
+On Android TV: learns intros by their sound, updates itself, and fixes 1.6.1 not starting

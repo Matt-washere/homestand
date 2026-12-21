@@ -31,6 +31,7 @@ const suggest = require('./suggest');
 const skips = require('./skips');
 const heard = require('./heard');
 const ahead = require('./ahead');
+const rewind = require('./rewind');
 const downloads = require('./downloads');
 const cast = require('./cast');
 
@@ -47,7 +48,7 @@ function publicSettings() {
 }
 const boot = () => ({
   settings: publicSettings(), status: catalog.status(), counts: catalog.counts(),
-  leagues: Object.entries(sports.LEAGUES).map(([id, l]) => ({ id, name: l.name })), sportsExtras: Object.entries(sports.EXTRAS).map(([id, name]) => ({ id, name })), ffmpeg: media.check(), version: app.getVersion()
+  leagues: Object.entries(sports.LEAGUES).map(([id, l]) => ({ id, name: l.name })), sportsExtras: Object.entries(sports.EXTRAS).map(([id, name]) => ({ id, name })), ffmpeg: media.check(), version: app.getVersion(), updates: !!handlers['update:news']
 });
 
 // Episodes of a show, or null when the provider can't list them right now.
@@ -173,13 +174,13 @@ function listenAhead(duration) {
   const { ref, target, sid } = playing;
   const s = store.load();
   if (s.introListen === false || s.introAhead === false || ref.kind !== 'episode' || !ref.show || !target.addon || target.local || !(duration > 300)) return false;
-  if (!media.ffmpegPath || !media.ffmpegPath()) return false;
+  if (!media.ffmpegPath() && !media.listen) return false;
   const key = heardKey();
   if (heard.theme(key) || heard.others(key, ref.id).length > 1) return false;
   const first = target.pick && target.pick.addon;
   const { type, id } = vod.split(ref.id);
   ahead.start({
-    sid, key, ref, minutes: duration / 60, ffmpeg: media.ffmpegPath(),
+    sid, key, ref, minutes: duration / 60, ffmpeg: media.ffmpegPath(), hear: media.listen,
     addons: addons.able('stream', type, id).map((a) => a.id).sort((a, b) => (b === first) - (a === first)),
     episodes: () => vod.episodes(ref.show), name: async () => (await vod.meta(ref.show)).name, offers: (addon, r) => vod.offers({ addon, ref: r }), link: (r) => vod.resolve(r),
     input: (t) => media.inputArgs({ ...t, info: { hls: false } }, false)
@@ -275,8 +276,8 @@ const handlers = {
     playing = { sid: r.sid, what: subtitleId(ref), target, ref };
     heard.stop();
     ahead.stop();
-    // Listening for the intro: episodes only, on the PC (the TV's player has no ffmpeg to listen with).
-    if (ref.kind === 'episode' && store.load().introListen !== false && media.ffmpegPath && media.ffmpegPath()) {
+    // Listening for the intro: episodes only. On a PC ffmpeg does the listening, on a TV Android's player does.
+    if (ref.kind === 'episode' && store.load().introListen !== false && (media.ffmpegPath() || media.listen)) {
       const sid = r.sid;
       heard.start({ sid, key: heardKey(), id: ref.id, ffmpeg: media.ffmpegPath(), tell: (intro) => send('heard', { sid, intro }) });
     }
@@ -285,6 +286,9 @@ const handlers = {
       r.notice = r.duration > 0 && r.duration < 150 && !(ref.runtime > 0 && ref.runtime < 5);
       if (!r.notice) { vod.remember(ref.show || ref.id); vod.setPick(ref, target.pick); }
     }
+    // For deciding on subtitles when the file doesn't say what language it's in.
+    r.anime = !!(ref.kind !== 'live' && (title(ref.show || ref.id) || {}).anime);
+    r.dub = /\bdub(bed)?\b/i.test((target.video && target.video.file) || '');
     if (ref.kind === 'live') store.addRecent(ref.id);
     if (blocker === null) blocker = powerSaveBlocker.start('prevent-display-sleep');
     return r;
@@ -483,6 +487,16 @@ const handlers = {
     return boot();
   }
 };
+// An extra that's only in builds for my own PC.
+try { handlers.pick = require('./mine').pick; } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
+// Installed copies of the public Windows app update themselves. My own build has extras a public one would take away.
+if (process.platform === 'win32' && app.isPackaged && !handlers.pick) {
+  const update = require('./update');
+  handlers['update:news'] = (again) => update.news(again);
+  handlers['update:get'] = () => update.get();
+  handlers['update:install'] = () => update.install(() => app.quit());
+  app.whenReady().then(() => update.start({ version: app.getVersion(), dir: store.file('update'), tell: (d) => send('update', d), test: require('../../package.json').updateFrom }));
+}
 
 const applyZoom = () => { if (win && !win.isDestroyed()) win.webContents.setZoomFactor(small ? 1 : Math.min(2, Math.max(0.5, +store.load().zoom || 1))); };
 
@@ -589,6 +603,7 @@ else {
     await media.start();
     media.setSubs((d) => send('subs', d));
     heard.setFile(store.file('heard.json'));
+    if (media.setRewind) { rewind.setFolder(store.file('live')); media.setRewind((d) => send('rewind', d)); }
     if (media.setTap) media.setTap((sid, from) => heard.tap(sid, from));
     for (const [name, fn] of Object.entries(handlers)) {
       ipcMain.handle(name, async (_e, arg) => {
@@ -610,6 +625,6 @@ else {
     trakt.begin((d) => send('trakt', d));
   });
   app.on('window-all-closed', () => app.quit());
-  app.on('before-quit', () => { quitting = true; downloads.stop(); cast.end(); trakt.stopped(); media.stopNow(); store.saveState(true); backup.autoSave(); });
+  app.on('before-quit', () => { quitting = true; downloads.stop(); cast.end(); trakt.stopped(); media.stopNow(); if (media.setRewind) rewind.clear(); store.saveState(true); backup.autoSave(); });
 }
 module.exports = { restoreBackup }; // the TV build brings its own way of choosing a file

@@ -9,6 +9,7 @@ spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=n
 const open = new Set(); const log = []; let polls = 0;
 const poster = (n) => `http://127.0.0.1:8899/poster/${n}`;
 const films = Array.from({ length: 130 }, (_, i) => ({ id: `mk${i}`, type: 'movie', name: `Mock Film ${i}`, poster: poster(i), releaseInfo: '2020', imdbRating: '7.1', genres: [i % 2 ? 'Drama' : 'Comedy'] }));
+for (const i of [98, 99]) Object.assign(films[i], { genres: ['Animation'], country: 'Japan' }); // anime; 98's file says it's dubbed
 const show = { id: 'mkshow', type: 'series', name: 'Mock Show', poster: poster('s'), releaseInfo: '2021-', runtime: '2 min', description: 'A show for testing.', genres: ['Drama'],
   videos: [[0, 1, 2021], [1, 1, 2021], [1, 2, 2021], [1, 3, 2021], [2, 1, 2090]].map(([s, e, y]) => ({ id: `mkshow:${s}:${e}`, season: s, episode: e, name: `Part ${s}-${e}`, released: `${y}-01-01T00:00:00Z` })) };
 const extra = [{ name: 'genre', options: ['Comedy', 'Drama'] }, { name: 'skip' }, { name: 'search' }];
@@ -50,7 +51,7 @@ http.createServer((req, res) => {
   const q = p.slice('/key=SECRET123/'.length);
   if (q === 'manifest.json') return json(manifest);
   if (q.startsWith('play/') && process.env.MOCK_EPS && q.includes('mkshow:1:')) { res.writeHead(302, { Location: `${B}/ep/${q.split('/')[1].split(':')[2]}/${q.split('/')[2]}` }); return res.end(); }
-  if (q.startsWith('play/')) { res.writeHead(q.endsWith('dead') ? 404 : 302, { Location: `${B}/final/${q.endsWith('note') ? 'note' : 'movie'}.mp4` }); return res.end(); }
+  if (q.startsWith('play/')) { res.writeHead(q.endsWith('dead') ? 404 : 302, { Location: `${B}/final/${q.endsWith('note') ? 'note' : 'movie'}.mp4?${q.split('/')[1]}` }); return res.end(); }
   const [, what, type, id, ex] = q.match(/^(\w+)\/(\w+)\/(.+?)(?:\/([^/]*=.*))?\.json$/) || [];
   const e = Object.fromEntries(new URLSearchParams(ex || ''));
   if (what === 'catalog') {
@@ -64,7 +65,7 @@ http.createServer((req, res) => {
     const s = (name, end, o = {}) => ({ name, description: `${id} ${name}\n1.2 GB`, url: `${B}/key=SECRET123/play/${id}/${end}`, ...o });
     if (process.env.MOCK_EPS) return json({ streams: [s('[TB+] Mock 4k', 'big', { description: 'big\n9.1 GB', behaviorHints: { bingeGroup: 'mock-4k', filename: `Mock.${id}.mkv` } }), s('[TB+] Mock 480p', 'small', { description: 'x\n💾 120.5 MB' }), s('[TB+] Mock 360p', 'broken', { description: 'x\n💾 60 MB' }),
       s('[TB download] Mock 360p', 'mustnot', { description: 'x\n💾 50 MB' }), s('[TB+] Mock wrong', 'wrong', { description: 'x\n💾 45 MB', behaviorHints: { filename: 'Mock.S04E09.mkv' } })] });
-    return setTimeout(() => json({ streams: [s('Mock 1080p', 'hd', { behaviorHints: { bingeGroup: 'mock-1080', filename: `${id}.1080p.mkv`, proxyHeaders: { request: { 'X-Test': 'yes' } } } }), s('Mock 720p', 'sd', { behaviorHints: { bingeGroup: 'mock-720', filename: `${id}.720p.mkv` } }),
+    return setTimeout(() => json({ streams: [s('Mock 1080p', 'hd', { behaviorHints: { bingeGroup: 'mock-1080', filename: `${id}.${id === 'mk98' ? 'Dubbed.' : ''}1080p.mkv`, proxyHeaders: { request: { 'X-Test': 'yes' } } } }), s('Mock 720p', 'sd', { behaviorHints: { bingeGroup: 'mock-720', filename: `${id}.720p.mkv` } }),
       s('Not ready', 'note'), s('Dead link', 'dead'), { name: 'P2P', title: 'Swarm', infoHash: 'a'.repeat(40) }, { name: 'Web', externalUrl: 'https://example.com/' }, { name: 'Sneaky', url: 'file:///C:/Windows/win.ini' }] }), 300);
   }
   if (what === 'subtitles') return json({ subtitles: [{ id: '1', lang: 'eng', url: `${B}/s.srt` }, { id: '2', lang: 'fre', url: `${B}/s.srt` }] });

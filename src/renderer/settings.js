@@ -64,8 +64,9 @@ const makeSettings = (x) => {
       h('input', { type: 'color', value: s[key] || '#000000', 'aria-label': name, oninput: debounce(async (e) => { await save({ [key]: e.target.value }); paint(); }, 120) })));
     return [
       card('Subtitles', box,
-        choose('subLang', 'Language', 'Turned on whenever a movie or show has it.', [['', 'Off'], ...SUB_LANGS]),
+        choose('subLang', 'Language', 'The one that comes on, and is first in the player’s menu.', langs),
         choose('subLang2', 'Second choice', 'Used when the first isn’t available.', langs),
+        choose('subWhen', 'Turn on by themselves', 'They’re always ready in the player, on or off. Other languages: only when the sound isn’t in a language chosen above, like anime in Japanese. Dubs start without them.', [['', 'Always'], ['foreign', 'Other languages'], ['off', 'Never']]),
         toggle('subOnly', 'List only these languages', 'Hides the rest in the player’s menu.'),
         choose('subSize', 'Size', '', [...new Set([50, 75, 90, 100, 110, 125, 150, 200, s.subSize])].sort((a, b) => a - b).map((n) => [n, `${n}%`]), paint),
         choose('subLine', 'Position', '', Array.from({ length: 11 }, (_, i) => [-1 - i, i === 2 ? '10% (normal)' : `${i * 5}% up`]), paint),
@@ -74,8 +75,9 @@ const makeSettings = (x) => {
         colour('subOutline', 'Outline', true),
         toggle('subBold', 'Bold', '', paint)),
       card('Watching', toggle('autoNext', 'Play the next episode automatically', 'When an episode ends, start the one after it.'),
-        !TV && toggle('introListen', 'Recognize intros by their sound', 'Listens to the start of each episode and learns a show’s theme song, then shows Skip intro at the right moment for your copy, from the second or third episode on. Nothing is sent anywhere.'),
-        !TV && toggle('introAhead', 'Learn intros before you need them', 'The first time you play a show from an add-on, quietly fetches the start of the next two episodes to learn the theme song, usually in time for the first one. Uses the smallest copies that are ready, once for each show, and waits while your video is loading. Needs the setting above.'),
+        !TV && toggle('liveRewind', 'Pause and rewind live TV', 'Keeps up to the last 30 minutes of the channel you’re watching on this PC, so you can pause it or go back. HD takes 1 to 2 GB, and 4K about 6. It’s deleted when you change the channel or stop. Starts with the next channel you open.'),
+        toggle('introListen', 'Recognize intros by their sound', 'Listens to the start of each episode and learns a show’s theme song, then shows Skip intro at the right moment for your copy, from the second or third episode on. Nothing is sent anywhere.'),
+        toggle('introAhead', 'Learn intros before you need them', 'The first time you play a show from an add-on, quietly fetches the start of the next two episodes to learn the theme song, usually in time for the first one. Uses the smallest copies that are ready, once for each show, and waits while your video is loading. Needs the setting above.'),
         toggle('skipLookup', 'Find intros and recaps online', 'Shows Skip intro and Skip recap on episodes, using IntroDB, a free community list of timings. It’s sent the show’s IMDb number, season and episode. Chapters marked in the file are used either way.'),
         !TV && toggle('pauseMin', 'Pause when minimized', 'Pauses when you minimize the window.'),
         TV && toggle('matchRate', 'Match the TV to the film’s frame rate', 'Stops the slight judder of 24 fps films on a 60 Hz TV. The screen goes dark for a second or two when a film starts and after it ends. Only switches when it helps; live TV never switches.')),
@@ -177,9 +179,9 @@ const makeSettings = (x) => {
     ];
   }
   function about() {
-    return [card('', h('div.set', null, label(`Homestand ${S().version || ''}`, 'A player for your own playlist and add-ons. It comes with no channels, movies or shows.'))),
+    return [card('', h('div.set', null, label(`Homestand ${S().version || ''}`, 'A player for your own playlist and add-ons. It comes with no channels, movies or shows.'), window.Update && window.Update.row())),
       card('Privacy', h('div.set', null, label('What stays here', `Your playlist, add-on links, Library and watch history are kept on this ${TV ? 'device' : 'PC'}.${TV ? '' : ' Logins and links are encrypted.'} There are no ads, accounts or tracking.`)),
-        h('div.set', null, label('What goes out', 'Homestand contacts your TV provider, ESPN for scores, the add-ons you install, and public movie databases for artwork.')))];
+        h('div.set', null, label('What goes out', `Homestand contacts your TV provider, ESPN for scores, the add-ons you install, and public movie databases for artwork.${TV || S().updates ? ' It asks GitHub whether there’s a newer version.' : ''}`)))];
   }
   const SECTIONS = [
     ['Preferences', [['look', 'grid', 'Interface', look], ['content', 'movies', 'Movies and add-ons', content], ['player', 'play', 'Player', player], ['backup', 'lib', 'Profile and backup', backup]]],

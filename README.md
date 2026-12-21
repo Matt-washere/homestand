@@ -38,13 +38,14 @@ Also included:
 - **Add-ons, if you want them:** use them for movies and shows in place of your playlist
 - **Plays the awkward stuff:** MKV, HEVC, AC3 sound, interlaced TV and adaptive streams, from 480p to 4K
 - **HDR that looks right:** converted for normal screens, or sent to an HDR monitor if you turn that on
-- **Subtitles, audio tracks and quality** you can switch while watching
+- **Subtitles, audio tracks and quality** you can switch while watching. Subtitles can start on, off, or only when the sound is in another language, so anime in Japanese gets them and a dub doesn't
 - **Skip intro and Skip recap** on episodes, from chapters in the file or IntroDB's free community timings. Press `S`, or OK on a TV.
-  On Windows, Homestand also learns a show's theme song by its sound, the way Plex and Jellyfin do: it recognises the theme in each episode and skips exactly to its end for your copy. The first time you play a show from an add-on, it quietly fetches the start of two other episodes to learn the theme, usually in time for the one you're watching. It uses small copies that are ready to play, waits while your video is loading, and does it once for each show (**Settings → Player** turns it off). For other shows it learns as you watch, from the second or third episode on. The sound never leaves your PC. If the online times are a little late for your copy, press Skip intro when the intro really starts and Homestand remembers the difference for that show.
+  Homestand also learns a show's theme song by its sound, the way Plex and Jellyfin do: it recognises the theme in each episode and skips exactly to its end for your copy. The first time you play a show from an add-on, it quietly fetches the start of two other episodes to learn the theme, usually in time for the one you're watching. It uses small copies that are ready to play, waits while your video is loading, and does it once for each show (**Settings → Player** turns it off). For other shows it learns as you watch, from the second or third episode on. The sound never leaves your PC or TV. If the online times are a little late for your copy, press Skip intro when the intro really starts and Homestand remembers the difference for that show.
 - **Mini player,** so you can keep watching while you browse
 - **Multiview:** up to four games, channels, movies or shows at once, one heard and the rest muted: see [Multiview (Windows)](#multiview-windows)
 - **A small window on top of everything** (Windows): press `Shift` + `I` or the pop-out button and Homestand shrinks to just the video, above your other apps
 - **Downloads** (Windows): **⋮ → Download this video** while watching. Find it under **Library → Downloaded**, where it plays without a connection, with its subtitles and your place in it.
+- **Pause and rewind live TV** (Windows): the last 30 minutes of the channel you're watching are kept on your PC, and deleted when you change the channel or stop. HD takes 1 to 2 GB; **Settings → Player** turns it off
 - **Casting** (Windows): send a movie, show or channel to a Chromecast, Google TV or Shield on the same network
 - **Fit, crop or stretch** the picture, remembered for each show. Black bars that are part of an old show's video are left out too.
 - **Two at once** (Windows): press `I` or the picture-in-picture button while watching, then pick a channel, game, movie or episode. It plays in a small window you can drag, resize from any corner, hear instead, or swap with the big picture. It's a second connection to your provider, like a Multiview picture.
@@ -57,11 +58,17 @@ Also included:
 - **Trakt sync,** with your own free Trakt app: see [Multiview and Trakt](#multiview-and-trakt)
 - **No ads, accounts or tracking**
 
+**Coming later:**
+
+- **Record live TV:** pick a game or program in the guide, and find the recording in your Library
+
 ## Download
 
 1. Go to the [latest release](https://github.com/Matt-washere/homestand/releases/latest) and download `Homestand-Setup-….exe`.
 2. Run it. Windows may say it "protected your PC", because the app isn't signed with a paid certificate. Click **More info**, then **Run anyway**.
 3. Homestand opens by itself, and there's a shortcut on your desktop.
+
+Homestand tells you when there's a newer version, and updates itself when you choose **Update now**. You can also look with **Settings → About → Check for updates**. Versions before 1.7.0 can't do this, so update those once by hand.
 
 You need 64-bit Windows 10 or 11. Nothing else has to be installed.
 
@@ -87,7 +94,7 @@ Hold OK on a program that hasn't started, or on a game on the Sports page, for a
    `https://github.com/Matt-washere/homestand/releases/latest/download/Homestand-Shield.apk`
 4. Choose **Install**. Homestand appears in your apps.
 
-To update, do the same with a newer release. Your channels, Library and settings stay.
+Homestand tells you when there's a newer version and offers to install it, or look any time with **Settings → About → Check for updates**. The first time, Android asks you to allow it: choose **Settings** and turn on **Homestand**. Your channels, Library and settings stay. Versions before 1.16 can't do this, so update those once with the steps above.
 
 ### Set it up
 
@@ -223,6 +230,7 @@ Homestand connects to:
 - **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got.
 - **YouTube,** only when you press Trailer. It plays in YouTube's own embedded player.
 - **IntroDB,** for where an episode's intro, recap and credits are. It's sent the show's IMDb number, season and episode. You can turn this off in Settings.
+- **GitHub,** to see whether there's a newer version. It isn't sent anything about you.
 - **epgshare01,** for TV listings your provider's guide is missing. It isn't sent anything about you or your playlist. You can turn this off in Settings.
 - **Add-ons you use,** which are sent the titles you open and search for. Subtitle add-ons, OpenSubtitles included, are also sent the file's name, size and fingerprint when it came from an add-on.
 

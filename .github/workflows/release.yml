@@ -41,5 +41,6 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $exe = (Get-ChildItem dist/Homestand-Setup-*.exe)[0].FullName
           $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-          $notes = "Download **Homestand-Setup** below and run it. Windows may warn that the app isn't signed: click **More info**, then **Run anyway**.`n`nHomestand doesn't include any media. You bring your own playlist.`n`nSHA-256: ``$sha``"
+          $new = (Get-Content whats-new.txt | Where-Object { $_.Trim() } | ForEach-Object { "- $_" }) -join "`n"
+          $notes = "$new`n`nDownload **Homestand-Setup** below and run it. Windows may warn that the app isn't signed: click **More info**, then **Run anyway**.`n`nHomestand doesn't include any media. You bring your own playlist.`n`nSHA-256: ``$sha``"
           gh release create $tag $exe --title "Homestand $($tag.TrimStart('v'))" --notes $notes

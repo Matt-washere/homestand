@@ -1106,7 +1106,7 @@ const App = (() => {
   }
 
   const Addons = makeAddons({
-    view, call, go, finder, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, mix,
+    view, call, go, finder, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, mix, extra: () => Now?.pickButton(),
     state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
   });
   const Title = makeTitle({
@@ -1131,7 +1131,7 @@ const App = (() => {
     toast(`Interface size ${Math.round(z * 100)}%`);
   }
   const Now = !TV && window.makeNow ? window.makeNow({
-    view, call, go, row, contCard, channelCard, tagged, gameCard, gameSheet, redzoneCard, byState, ymd, prog, peek, watch, details, remember, every, sheet, openSheet,
+    view, call, go, row, last, contCard, channelCard, tagged, gameCard, gameSheet, redzoneCard, byState, ymd, prog, peek, watch, details, remember, every, sheet, openSheet,
     page: () => page, state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
   }) : null;
   const PAGES = { home, live: channels, guide, sports, vod, mylist, search, settings: Settings.page };
@@ -1174,7 +1174,7 @@ const App = (() => {
   }
 
   api.call('boot').then((b) => { S = b; styled(); go('home'); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
-  return { playLive, resumed, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; },
+  return { openSheet, get updates() { return !!S?.updates; }, playLive, resumed, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; },
     findChannel: (text) => { if (guideFind) guideFind(text); else { findLater = text; go('guide'); } },
     findTitle: (text) => { lastFind = text; findJump = true; go('vod', 'find'); }, chooseSource, peek, playFrom: (d, i) => { const p = d.progress[d.eps[i].id]; playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0); }, go, save: (p) => Settings.save(p), get settings() { return S.settings; } };
 })();

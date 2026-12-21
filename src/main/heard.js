@@ -102,6 +102,14 @@ function tap(sid, from) {
   };
 }
 
+// The TV's player works out the fingerprint itself: piece is { from, fp }, and gets longer each time.
+function hand(sid, piece) {
+  const c = cur;
+  if (!c || c.sid !== sid) return;
+  if (!c.pieces.includes(piece)) c.pieces.push(piece);
+  if (piece.fp.length * STEP > 8) recognise(c, piece);
+}
+
 // Every few seconds of new sound: fingerprint what's been heard so far in this piece and look for the theme.
 async function think(c, piece) {
   if (c.busy || cur !== c || piece.bytes < RATE * 2 * 10) return;
@@ -185,4 +193,4 @@ function learn(key, list) {
 // The intro already found for this episode, if any: for the player when it asks.
 const known = (sid) => (cur && cur.sid === sid ? cur.found : null);
 
-module.exports = { setFile: (f) => { where = f; book = null; }, start, stop, tap, known, theme, others, learn, common, print, STEP, RATE, LISTEN, TAIL };
+module.exports = { setFile: (f) => { where = f; book = null; }, start, stop, tap, hand, known, theme, others, learn, common, print, STEP, RATE, LISTEN, TAIL };

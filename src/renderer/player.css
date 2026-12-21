@@ -84,7 +84,7 @@
 .wipback { position: absolute; left: 8px; top: 8px; }
 .wiprow { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 16px; pointer-events: none; }
 .wiprow .pb { pointer-events: auto; }
-.live .vodonly { display: none; }
+.live:not(.canrewind) .vodonly { display: none; }
 .wpip #player .skipb, .wpip #player .upnext { right: 10px; bottom: 10px; padding: 7px 12px; font-size: 13px; z-index: 3; -webkit-app-region: no-drag; }
 .wpip #player .perr { padding: 12px; font-size: 13px; z-index: 4; -webkit-app-region: no-drag; }
 .wpip #player > .spin { pointer-events: none; }

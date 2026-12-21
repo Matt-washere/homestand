@@ -168,6 +168,7 @@ const Player = (() => {
     waiting.busy(true, 'load');
     useFit();
     root.classList.toggle('live', live);
+    root.classList.remove('canrewind');
     title.textContent = meta.title;
     sub.textContent = meta.sub || '';
     miniTitle.textContent = meta.title;
@@ -192,9 +193,10 @@ const Player = (() => {
       if (my !== opening) return;
       now.info = info;
       info.subs = info.subs || [];
-      Object.assign(outside, { list: [], lang: '', at: -1, shift: 0, cues: [] });
+      Object.assign(outside, { list: [], lang: '', at: -1, shift: 0, cues: [], want: [] });
       sp.keepCues = false;
-      const s = prefs().map((l) => info.subs.find((x) => x.type === 'text' && !x.forced && langName(x.lang) === l)).find(Boolean);
+      const auto = live || wantSubs(info, App.settings, englishAudio(info.audio));
+      const s = auto && prefs().map((l) => info.subs.find((x) => x.type === 'text' && !x.forced && langName(x.lang) === l)).find(Boolean);
       hdrTag.hidden = !info.video?.hdr;
       const fps = Math.round((info.video?.fps || 0) * (info.video?.interlaced && info.video.fps < 31 ? 2 : 1));
       fpsTag.hidden = !fps;
@@ -213,7 +215,8 @@ const Player = (() => {
         if (s) sideSubs(s.index);
       } else sp.load(info, { start: start || 0, sub: s ? s.index : -1, audio: englishAudio(info.audio), sdr: !hdrOn() });
       showPlay();
-      if (!live) findOutside(info.sid, s ? [] : prefs());
+      outside.want = auto && !s ? prefs() : [];
+      if (!live) findOutside(info.sid);
       if (ref.kind === 'episode') findParts(info);
     } catch (e) {
       if (my !== opening || e.message === 'superseded') return;
@@ -270,8 +273,16 @@ const Player = (() => {
   const prefs = () => [App.settings.subLang, App.settings.subLang2].filter(Boolean).map(langName);
   const wanted = (name) => { const p = prefs(); return !App.settings.subOnly || !p.length || p.includes(name); };
   let lastSub = null;
+  // The sound was changed to another language: subtitles follow, when that's what was asked for.
+  function soundTo(i, was) {
+    sp.setTracks({ audio: i });
+    if (App.settings.subWhen !== 'foreign' || !prefs().length || now.ref.kind === 'live') return;
+    const on = wantSubs(now.info, App.settings, i);
+    if (on !== wantSubs(now.info, App.settings, was) && on !== (outside.at >= 0 || side >= 0 || sp.sub >= 0)) toggleSubs();
+  }
   function toggleSubs() {
     if (!now?.info || now.ref.kind === 'live') return;
+    outside.want = [];
     const inside = now.info.sidecar ? side : sp.sub;
     const pickIn = (i) => (now.info.sidecar ? sideSubs(i) : sp.setTracks({ sub: i }));
     if (outside.at >= 0) { lastSub = { out: outside.at }; useOutside(-1); toast('Subtitles off'); return; }
@@ -309,14 +320,14 @@ const Player = (() => {
   }
 
   // ---- subtitles from add-ons ----
-  const outside = { list: [], lang: '', at: -1, shift: 0, cues: [] };
-  async function findOutside(sid, want, again) {
+  const outside = { list: [], lang: '', at: -1, shift: 0, cues: [], want: [] }; // want: languages that come on by themselves once found
+  async function findOutside(sid, again) {
     const { list, more } = await api.call('subs:find', sid).catch(() => ({ list: [] }));
     if (now?.info?.sid !== sid || outside.at >= 0) return; // the numbers belong to the list already in use
-    if (more && !again) setTimeout(() => { if (now?.info?.sid === sid && outside.at < 0) findOutside(sid, want, true); }, 15000);
+    if (more && !again) setTimeout(() => { if (now?.info?.sid === sid && outside.at < 0) findOutside(sid, true); }, 15000);
     if (!list.length) return;
     outside.list = list.map((s) => ({ ...s, name: langName(s.lang) || 'Unknown' }));
-    const auto = sp.sub < 0 && side < 0 && outside.at < 0 && want.map((w) => outside.list.find((s) => s.name === w)).find(Boolean);
+    const auto = sp.sub < 0 && side < 0 && outside.at < 0 && outside.want.map((w) => outside.list.find((s) => s.name === w)).find(Boolean);
     if (auto) useOutside(auto.n, true);
     redrawSubs();
   }
@@ -589,7 +600,7 @@ const Player = (() => {
       toast(r.why || 'Downloading. It’s in your Library, under Downloaded.');
     } catch (e) { toast(e.message); }
   }
-  function skip(d) { if (sp.src && !sp.src.live) { sp.seek(sp.time() + d); paint(); poke(); } }
+  function skip(d) { if (sp.src && (!sp.src.live || (sp.src.rewind && sp.range()))) { sp.seek(sp.time() + d); paint(); poke(); } }
   function next() { const n = now?.meta.next?.(); if (n) play(n.ref, n.meta, 0); }
   async function fav() {
     const it = now;
@@ -612,20 +623,26 @@ const Player = (() => {
     const t = sp.src ? sp.time() : 0;
     if (now.ref.kind === 'live') {
       const p = now.meta.prog?.();
-      seekrow.hidden = !p;
-      if (p) {
-        fill.style.width = Math.min(100, Math.max(0, (Date.now() - p.s) / (p.e - p.s) * 100)) + '%';
-        buf.style.width = '0';
-        cur.textContent = clock(p.s);
-        dur.textContent = clock(p.e);
-        sub.textContent = p.t;
+      const w = span();
+      seekrow.hidden = !w;
+      if (w) {
+        const x = (ms) => Math.min(100, Math.max(0, (ms - w.lo) / (w.hi - w.lo) * 100));
+        fill.style.width = x(w.r ? w.at : Date.now()) + '%';
+        buf.style.left = w.r ? x(w.from) + '%' : '0'; // how far back it goes, up to live
+        buf.style.width = w.r ? x(w.to) - x(w.from) + '%' : '0';
+        cur.textContent = clock(w.lo);
+        dur.textContent = clock(w.hi);
       }
+      if (p) sub.textContent = p.t;
+      root.classList.toggle('canrewind', !!w?.r);
       const b = video.buffered;
-      const lag = b.length ? b.end(b.length - 1) - video.currentTime : 0;
-      liveB.classList.toggle('behind', !sp.wantPlay || lag > 25);
+      const late = w?.r ? sp.late() : 0;
+      liveB.classList.toggle('behind', !sp.wantPlay || (w?.r ? late > 12 : b.length > 0 && b.end(b.length - 1) - video.currentTime > 25));
+      liveB.textContent = late > 12 ? `LIVE  −${hms(late)}` : 'LIVE';
       return;
     }
     seekrow.hidden = false;
+    buf.style.left = '0';
     fill.style.width = D ? t / D * 100 + '%' : '0';
     buf.style.width = D ? Math.min(100, (t + sp.ahead()) / D * 100) + '%' : '0';
     cur.textContent = long(t);
@@ -640,18 +657,30 @@ const Player = (() => {
     upnext.hidden = !n;
     if (Date.now() - lastSave > 5000 && (sp.remote ? sp.wantPlay : !video.paused)) save();
   }
+  // The times a live channel's bar goes between: the program that's on, or just what can be gone back to.
+  // With r, it can be moved along: from and to are the ends of what's kept, and at is what's on the screen.
+  function span() {
+    const p = now.meta.prog?.();
+    const r = sp.src?.rewind && !sp.remote ? sp.range() : null;
+    if (!r) return p ? { lo: p.s, hi: p.e } : null;
+    const wall = (t) => Date.now() - (r.to - t) * 1000;
+    const w = { r, from: wall(r.from), to: Date.now(), at: wall(sp.time()) };
+    const lo = p && w.at >= p.s ? p.s : w.from; // gone back to before this program began
+    return { ...w, lo, hi: Math.max(p ? p.e : 0, w.to) };
+  }
+  const liveAt = (f) => { const w = span(); return w?.r ? Math.min(w.to, Math.max(w.from, w.lo + f * (w.hi - w.lo))) : 0; };
   let dragging = false;
   setInterval(paint, 250);
   const at = (e) => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
-  const canSeek = () => now?.info?.duration > 0 && !!sp.src;
+  const canSeek = () => !!sp.src && (now?.info?.duration > 0 || !!(now?.ref.kind === 'live' && span()?.r));
   bar.addEventListener('pointermove', (e) => {
     if (!canSeek()) return;
-    tip.textContent = hms(at(e) * now.info.duration);
+    if (sp.src.live) { const w = liveAt(at(e)); const s = (Date.now() - w) / 1000; tip.textContent = s < 10 ? 'Live' : `${clock(w)}  −${hms(s)}`; } else tip.textContent = hms(at(e) * now.info.duration);
     tip.style.left = at(e) * 100 + '%';
     if (dragging) fill.style.width = at(e) * 100 + '%';
   });
   bar.addEventListener('pointerdown', (e) => { if (canSeek()) { dragging = true; bar.setPointerCapture(e.pointerId); fill.style.width = at(e) * 100 + '%'; } });
-  bar.addEventListener('pointerup', (e) => { if (dragging) { dragging = false; if (canSeek()) sp.seek(at(e) * now.info.duration); paint(); } });
+  bar.addEventListener('pointerup', (e) => { if (dragging) { dragging = false; if (canSeek()) sp.seek(sp.src.live ? sp.range().to - (Date.now() - liveAt(at(e))) / 1000 : at(e) * now.info.duration); paint(); } });
   bar.addEventListener('pointercancel', () => { dragging = false; });
 
   const hide = () => { if (sp.wantPlay && menu.hidden && drawer.hidden && err.hidden && !dragging) root.classList.add('idle'); };
@@ -694,7 +723,7 @@ const Player = (() => {
     const CH = { 1: 'Mono', 2: 'Stereo', 6: '5.1', 8: '7.1' };
     menu.replaceChildren(column('Audio Tracks', ...audio.map((a, i) => {
       const l = langName(a.lang);
-      return opt(l || a.title || `Track ${i + 1}`, a.index === a0, closing(() => { if (a.index !== a0) sp.setTracks({ audio: a.index }); }), [l && a.title !== l && a.title, CH[a.ch] || `${a.ch} channels`].filter(Boolean).join(' · '));
+      return opt(l || a.title || `Track ${i + 1}`, a.index === a0, closing(() => { if (a.index !== a0) soundTo(a.index, a0); }), [l && a.title !== l && a.title, CH[a.ch] || `${a.ch} channels`].filter(Boolean).join(' · '));
     })));
   }
   function qualityPanel() {
@@ -711,7 +740,7 @@ const Player = (() => {
   function subsPanel(again) {
     const { sidecar } = now.info;
     const inside = outside.at >= 0 ? -1 : sidecar ? side : sp.sub;
-    const pick = (i) => { if (outside.at >= 0) useOutside(-1); if (sidecar) sideSubs(i); else if (i !== sp.sub) sp.setTracks({ sub: i }); };
+    const pick = (i) => { outside.want = []; if (outside.at >= 0) useOutside(-1); if (sidecar) sideSubs(i); else if (i !== sp.sub) sp.setTracks({ sub: i }); };
     const all = [...now.info.subs.map((s) => ({ name: langName(s.lang) || 'Unknown', lang: s.lang, title: s.title || (s.forced ? 'Forced' : ''), from: 'Embedded', on: s.index === inside, use: () => pick(s.index) })),
       ...outside.list.map((s) => ({ name: s.name, lang: s.lang, title: s.title, from: s.from, on: s.n === outside.at, use: () => useOutside(s.n) }))];
     const active = all.find((s) => s.on);
@@ -745,6 +774,7 @@ const Player = (() => {
     [...menu.querySelectorAll('.plist')].forEach((l, i) => { l.scrollTop = i && before !== subLang ? 0 : tops[i] || 0; });
     if (focus) [...menu.querySelectorAll('.step button')].find((b) => b.getAttribute('aria-label') === focus && !b.disabled)?.focus();
   }
+  api.on('rewind', ({ sid, from, to }) => { if (sid === now?.info?.sid) sp.kept = { from, to, at: Date.now() }; });
   api.on('subs', ({ sid, n, cues }) => {
     if (!now?.info || sid !== now.info.sid || +n !== sp.gen || outside.at >= 0) return;
     const have = new Set([...(track.cues || [])].map((c) => c.startTime.toFixed(1) + c.text)); // the stretch loaded behind can repeat one

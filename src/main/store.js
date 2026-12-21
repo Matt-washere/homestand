@@ -16,6 +16,7 @@ const DEFAULTS = {
   subLang: '',
   subLang2: '',          // used when the first language isn't available
   subOnly: false,        // list only those two languages
+  subWhen: '',           // when they come on by themselves: always (empty), 'foreign' for sound in another language, or 'off'
   subSize: 100, subLine: -3, subColor: '#ffffff', subBack: '#000000a6', subOutline: '', subBold: true,
   zoom: 1,
   blurNew: false,        // blur pictures of episodes not watched yet
@@ -29,8 +30,9 @@ const DEFAULTS = {
   backupLinks: true,     // put playlist logins and add-on links in backups
   guideBackup: true,     // fill holes in the provider's TV guide from a free US one
   skipLookup: true,      // ask IntroDB where an episode's intro and recap are
-  introListen: true,     // PC: recognise intros by their sound (heard.js)
-  introAhead: true,      // PC: learn a new show's intro from its next episodes, in the background (ahead.js)
+  liveRewind: true,      // PC: keep the last half hour of a live channel on disk, to pause and rewind it (rewind.js)
+  introListen: true,     // recognise intros by their sound (heard.js)
+  introAhead: true,      // learn a new show's intro from its next episodes, in the background (ahead.js)
   area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
   nav: ['home', 'sports', 'guide', 'vod', 'search'], // sidebar order
   navHidden: [],

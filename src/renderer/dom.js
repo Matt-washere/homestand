@@ -10,6 +10,15 @@ function englishAudio(list) {
   const pick = list.find((a) => tagged(a) && !extra.test(a.title || '')) || list.find((a) => named(a) && !extra.test(a.title || ''));
   return pick ? pick.index : -1;
 }
+// Whether subtitles come on by themselves. at: the sound track that's playing, -1 for the first.
+function wantSubs(info, s, at) {
+  if (s.subWhen === 'off') return false;
+  if (s.subWhen !== 'foreign') return true;
+  const a = info.audio.find((x) => x.index === at) || info.audio[0] || {};
+  const lang = a.lang && !/^(und|unk|mis|mul|zxx)$/i.test(a.lang) ? a.lang : /\benglish\b|\beng\b/i.test(a.title || '') ? 'en' : '';
+  if (!lang) return !!info.anime && !info.dub; // it doesn't say: only anime is likely to be in another language
+  return ![s.subLang, s.subLang2].filter(Boolean).map(langName).includes(langName(lang));
+}
 function h(tag, props, ...kids) {
   const [t, ...cls] = tag.split('.');
   const el = document.createElement(t || 'div');

@@ -13,6 +13,7 @@ const { spawn, spawnSync } = require('child_process');
 const store = require('./store');
 const { redact } = require('./playlist');
 const hls = require('./hls');
+const { Rewind, room } = require('./rewind');
 
 const TOKEN = crypto.randomBytes(16).toString('hex');
 let server = null;
@@ -22,6 +23,7 @@ const tiles = new Map(); // Multiview: sid -> a session like cur, with tile: tru
 const MAX_TILES = 4;
 let onSubs = () => {};
 let onTap = () => null; // a new run of ffmpeg for the single player: somewhere to send its sound, or null
+let onRewind = () => {}; // how far back live TV can go, as it changes
 let encoder = null;
 let opening = 0;
 const known = new Map(); // live channel id -> stream info
@@ -190,6 +192,7 @@ async function open(ref, target) {
   const mine = ++opening;
   await Promise.all([close(), closeTiles(true)]); // one stream at a time outside Multiview, besides a picture in picture
   const s = session(ref, target);
+  if (s.live && store.load().liveRewind) { const most = room(); if (most) s.keep = new Rewind({ most, tell: (r) => onRewind({ sid: s.sid, ...r }) }); }
   cur = s;
   try { await prepare(s, () => mine !== opening); }
   catch (e) { if (mine !== opening) throw new Error('superseded'); if (cur === s) cur = null; throw e; }
@@ -226,7 +229,7 @@ const webHeaders = (s) => ({ 'User-Agent': s.userAgent, ...s.headers });
 // Memory for video that's loaded and not being shown, in MB: more on PCs that have plenty.
 const ROOM = os.totalmem() > 15e9 ? 900 : os.totalmem() > 7.5e9 ? 500 : 300;
 // fill: whether a second short download is fine. A playlist provider may count it as another stream, so only with add-ons.
-const reply = (s) => ({ sid: s.sid, live: s.live, room: ROOM, local: s.local, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
+const reply = (s) => ({ sid: s.sid, live: s.live, room: ROOM, local: s.local, rewind: !!s.keep, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
 
 // Tiles: pictures up to 1080p are passed through as they are; anything that has to be re-encoded becomes 720p.
 const TILE_COPY = 1080;
@@ -300,7 +303,8 @@ function buildArgs(s, o) {
     a.push('-map', !menu ? `0:${au.index}` : sound ? '1:a:0' : '0:a:0?', '-c:a', 'aac', '-ac', String(ch), '-ar', '48000', '-b:a', ch > 2 ? '448k' : s.tile ? '128k' : '224k');
     if (live) a.push('-af', 'aresample=async=1000');
   }
-  a.push(...zero, '-max_muxing_queue_size', '4096', '-movflags', '+empty_moov+default_base_moof+frag_discont+negative_cts_offsets' + (live ? '' : '+frag_keyframe'),
+  if (o.from > 0) zero = ['-output_ts_offset', o.from.toFixed(3)]; // a kept channel, carrying on after a break
+  a.push(...zero, '-max_muxing_queue_size', '4096', '-movflags', '+empty_moov+default_base_moof+frag_discont+negative_cts_offsets' + (live && !s.keep ? '' : '+frag_keyframe'),
     '-frag_duration', '400000', '-flush_packets', '1', '-f', 'mp4', 'pipe:1');
   const text = sub && sub.type === 'text';
   if (text) a.push('-map', `0:${sub.index}`, '-c:s', 'webvtt', '-flush_packets', '1', '-f', 'webvtt', 'pipe:3');
@@ -338,12 +342,23 @@ function trailerPage(id, res) {
 <script nonce="${n}">const f=document.querySelector('iframe').contentWindow;addEventListener('message',(e)=>{if(e.source===f)parent.postMessage(e.data,'*');else if(e.source===parent)f.postMessage(e.data,'${EMBED}')})</script>`);
 }
 
+function cuesFrom(p, emit) {
+  let buf = '';
+  let t;
+  // ffmpeg writes the blank line that ends a cue only when the next cue arrives, which can be a
+  // minute later, so treat a short silence as the end of the cue too.
+  const flush = () => { buf = readCues(buf + '\n\n', emit); };
+  p.stdio[3].on('data', (d) => { buf = readCues(buf + d, emit); clearTimeout(t); t = setTimeout(flush, 60); });
+  p.stdio[3].on('end', () => { clearTimeout(t); flush(); });
+}
+
 async function serve(req, res) {
   const u = new URL(req.url, 'http://x');
   const [, tok, sid, clip] = u.pathname.split('/');
   if (tok === TOKEN && sid === 'trailer') return trailerPage(clip, res);
   const s = cur && cur.sid === sid ? cur : tiles.get(sid);
   if (tok !== TOKEN || !s || !s.info) { res.writeHead(404); return res.end(); }
+  if (s.keep) return serveKept(s, u.searchParams, res);
   const q = u.searchParams;
   const fill = q.get('fill') === '1';
   const seq = fill ? s.seq : ++s.seq;
@@ -374,18 +389,75 @@ async function serve(req, res) {
     if (!sent && !res.headersSent) { known.delete(s.ref.id); res.writeHead(overLimit(err) ? 429 : 502, cors); res.end(explain(err, s.addon, s.tile, s.local)); }
     else res.end();
   });
-  if (text) {
-    let buf = '';
-    let t;
-    const emit = (cues) => onSubs({ sid, n: q.get('n'), cues });
-    // ffmpeg writes the blank line that ends a cue only when the next cue arrives, which can be a
-    // minute later, so treat a short silence as the end of the cue too.
-    const flush = () => { buf = readCues(buf + '\n\n', emit); };
-    p.stdio[3].on('data', (d) => { buf = readCues(buf + d, emit); clearTimeout(t); t = setTimeout(flush, 60); });
-    p.stdio[3].on('end', () => { clearTimeout(t); flush(); });
-  }
+  if (text) cuesFrom(p, (cues) => onSubs({ sid, n: q.get('n'), cues }));
   res.on('close', () => p.kill('SIGKILL'));
 }
+
+// ---- live TV that can be paused and rewound (rewind.js) ----
+// Here ffmpeg isn't tied to whoever is reading: it fills the store for as long as the channel is on, paused or not, and
+// each request reads from the store.
+function record(s, o) {
+  const { keep } = s;
+  const run = s.run = { o, tries: 0, sent: false };
+  const go = () => {
+    if (s.run !== run || cur !== s) return;
+    const from = keep.begin();
+    const { args, text } = buildArgs(s, { ...o, from, start: 0, listen: 0 });
+    const p = spawn(tool('ffmpeg'), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', text ? 'pipe' : 'ignore'] });
+    s.proc = p;
+    const began = Date.now();
+    let err = '';
+    let got = false;
+    p.stderr.on('data', (d) => { err = (err + d).slice(-4000); });
+    p.on('error', () => { if (s.run === run) { s.run = null; keep.end('ffmpeg was not found. Set its folder in Settings.'); } });
+    p.stdout.on('data', (d) => { got = run.sent = true; if (s.run === run) keep.feed(d); });
+    p.on('close', (code) => {
+      if (code && err && process.env.HOMESTAND_DEBUG) console.error(redact(err));
+      if (s.run !== run) return;
+      // A channel that drops comes back by itself, so nothing is missed during a pause.
+      if (Date.now() - began > 15000) run.tries = 0;
+      if (run.sent && !overLimit(err) && ++run.tries <= 5) { setTimeout(go, run.tries * 700); return; }
+      s.run = null;
+      s.limit = overLimit(err);
+      if (!got) known.delete(s.ref.id);
+      keep.end(explain(err, s.addon));
+    });
+    if (text) cuesFrom(p, (cues) => onSubs({ sid: s.sid, n: s.n, cues }));
+  };
+  go();
+}
+async function serveKept(s, q, res) {
+  const { keep } = s;
+  const num = (k) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : -1);
+  const o = { audio: num('audio'), sub: num('sub'), quality: num('quality'), tc: q.get('tc') === '1', sdr: q.get('sdr') === '1', hevc: q.get('hevc') === '1' };
+  const seq = ++s.seq;
+  s.n = q.get('n');
+  let n = keep.find(num('at'));
+  if (!s.run || JSON.stringify(s.run.o) !== JSON.stringify(o)) {
+    const was = s.last;
+    s.run = null;
+    await kill(s.proc);
+    if (cur !== s || seq !== s.seq || res.destroyed) { res.writeHead(409); return res.end(); }
+    if (was && (was.tc !== o.tc || was.sdr !== o.sdr || was.hevc !== o.hevc)) keep.empty(); // the window couldn't show those
+    if (num('at') < 0) n = keep.next;
+    s.last = o;
+    s.limit = false;
+    record(s, o);
+  }
+  const gone = () => res.destroyed || cur !== s || seq !== s.seq;
+  let ready = () => {};
+  res.on('close', () => { keep.wake(); ready(); });
+  res.on('drain', () => ready());
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Cache-Control': 'no-store' };
+  for await (const d of keep.read(n, gone)) {
+    if (gone()) break;
+    if (!res.headersSent) res.writeHead(200, { ...cors, 'Content-Type': 'video/mp4' });
+    if (!res.write(d)) await new Promise((ok) => { ready = ok; if (res.destroyed) ok(); });
+  }
+  if (!res.headersSent) { res.writeHead(gone() ? 409 : s.limit ? 429 : 502, cors); res.end(gone() ? '' : keep.error); } else res.end();
+}
+// Nothing more is recorded: another device is about to play the channel instead.
+function stopRecording(s) { if (s.keep) { s.run = null; s.keep.end(); } }
 
 // Subtitles that come as their own files: fetched only when turned on.
 async function subtitle({ sid, index }) {
@@ -418,6 +490,7 @@ async function castPlan(sid, { at, audio, sub, quality, can, force }) {
   const s = castable(sid);
   if (!s) throw new Error('superseded');
   s.seq++;
+  stopRecording(s);
   await Promise.all([kill(s.filler), kill(s.proc)]);
   const v = s.menu ? s.menu.variants[quality] || s.menu.variants[0] : s.info.video;
   const plain = !v || v.codec === 'h264' || (can && ['hevc', 'vp9', 'av1'].includes(v.codec));
@@ -450,12 +523,16 @@ async function castServe(sid, o, req, res) {
 async function close() {
   const s = cur;
   cur = null;
-  if (s) await Promise.all([kill(s.filler), kill(s.proc)]);
+  if (!s) return;
+  s.run = null;
+  await Promise.all([kill(s.filler), kill(s.proc)]);
+  if (s.keep) s.keep.close().catch(() => {});
 }
 function stopNow() {
   for (const s of [cur, ...tiles.values()]) for (const p of [s && s.proc, s && s.filler]) if (p) p.kill('SIGKILL');
+  if (cur) cur.run = null;
   cur = null;
   tiles.clear();
 }
 
-module.exports = { castPlan, castServe, castable, ROOM, trailer, embed, explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, openTile, closeTile, closeTiles, tileCount, tilePick, setSubs: (f) => { onSubs = f; }, setTap: (f) => { onTap = f; }, ffmpegPath: () => tool('ffmpeg') };
+module.exports = { castPlan, castServe, castable, ROOM, trailer, embed, explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, openTile, closeTile, closeTiles, tileCount, tilePick, setSubs: (f) => { onSubs = f; }, setRewind: (f) => { onRewind = f; }, setTap: (f) => { onTap = f; }, ffmpegPath: () => tool('ffmpeg') };

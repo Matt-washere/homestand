@@ -21,7 +21,8 @@ function otherEpisode(file, s, e) {
   const m = /\bs(\d{1,2})[ ._-]*e(\d{1,3})/i.exec(file) || /\b(\d{1,2})x(\d{2,3})\b/i.exec(file);
   return !!m && (+m[1] !== s || +m[2] !== e);
 }
-const plain = (t) => ` ${String(t || '').normalize('NFKD').toLowerCase().replace(/['’\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
+// (No \p{…} here: the TV's Node has no language data, and a file with one in it can't even be loaded there.)
+const plain = (t) => ` ${String(t || '').normalize('NFD').toLowerCase().replace(/['’\u0300-\u036f]/g, '').replace(/[\u0000-\u002f\u003a-\u0060\u007b-\u00bf\u2000-\u2bff\u3000-\u303f\uff00-\uff0f]+/g, ' ').trim()} `;
 // The copies worth fetching: files that carry the show's name first, since add-ons sometimes mix in another show's, then
 // the smallest. minutes: how long an episode runs.
 function smallest(offers, { title, s, e, minutes }) {
@@ -48,19 +49,19 @@ function start(what) {
   const j = { ...what, held: true, off: false, procs: new Set(), state: 'working' };
   job = j;
   work(j).then((ok) => { j.state = ok ? 'found' : 'nothing'; }, (e) => { j.state = 'failed'; if (process.env.HOMESTAND_DEBUG) console.error('ahead:', e.message); })
-    .finally(() => { for (const p of j.procs) p.kill('SIGKILL'); j.off = true; });
+    .finally(() => { for (const p of j.procs) p.kill(); j.off = true; });
 }
 function stop() {
   if (!job) return;
   job.off = true;
-  for (const p of job.procs) p.kill('SIGKILL');
+  for (const p of job.procs) p.kill();
   job = null;
 }
 // The player says every so often whether it has enough in hand to share the connection. Answers how it's going.
 function go(sid, ok) {
   const j = job;
   if (!j || j.sid !== sid) return 'gone';
-  if (j.held === ok) { j.held = !ok; for (const p of j.procs) if (ok) p.stdout.resume(); else p.stdout.pause(); } // a paused pipe pauses the download
+  if (j.held === ok) { j.held = !ok; for (const p of j.procs) if (ok) p.resume(); else p.pause(); }
   return j.state;
 }
 const turn = async (j) => { while (j.held && !j.off) await new Promise((r) => setTimeout(r, 300)); if (j.off) throw new Error('stopped'); };
@@ -111,12 +112,26 @@ async function listen(j, p, seen) {
 }
 async function sound(j, target, p, seen) {
   await turn(j);
+  let enough = false;
+  const long = () => p.fp.length * heard.STEP >= SHORT - 5; // a fingerprint covers a few seconds less than the sound it's from
+  const run = (j.hear || byFfmpeg(j))(target, (fp) => { p.fp = fp; if (!enough && long() && seen()) { enough = true; for (const x of j.procs) x.kill(); } });
+  j.procs.add(run);
+  if (j.held) run.pause();
+  await run.done;
+  j.procs.delete(run);
+  if (j.off) throw new Error('stopped');
+  if (!long()) return false;
+  p.done = true;
+  return true;
+}
+// A PC's way of listening to a file: got(fingerprint so far) is called now and then, and once more at the end. The TV has
+// its own, which comes with `hear`. Both give { pause, resume, kill, done }.
+const byFfmpeg = (j) => (target, got) => {
   const proc = spawn(j.ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', ...j.input(target), '-i', target.url, '-map', '0:a:0', '-vn', '-sn', '-t', String(heard.LISTEN), '-ac', '1', '-ar', String(heard.RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-  j.procs.add(proc);
   const chunks = [];
-  let bytes = 0, looked = 0, busy = false, enough = false;
+  let bytes = 0, looked = 0, busy = false;
   const seconds = () => bytes / 2 / heard.RATE;
-  const look = async () => { p.fp = (await heard.print(j.ffmpeg, Buffer.concat(chunks))) || p.fp; if (seconds() >= SHORT && seen()) { enough = true; for (const x of j.procs) x.kill('SIGKILL'); } };
+  const look = async () => { const fp = await heard.print(j.ffmpeg, Buffer.concat(chunks)); if (fp) got(fp); };
   proc.stdout.on('data', (d) => {
     chunks.push(d);
     bytes += d.length;
@@ -125,14 +140,11 @@ async function sound(j, target, p, seen) {
     busy = true;
     look().finally(() => { busy = false; });
   });
-  if (j.held) proc.stdout.pause();
-  await new Promise((ok) => { proc.on('close', ok); proc.on('error', ok); });
-  j.procs.delete(proc);
-  if (j.off) throw new Error('stopped');
-  if (!enough) await look();
-  if (seconds() < SHORT) return false;
-  p.done = true;
-  return true;
-}
+  return {
+    pause: () => proc.stdout.pause(), resume: () => proc.stdout.resume(), // a paused pipe pauses the download
+    kill: () => proc.kill('SIGKILL'),
+    done: new Promise((ok) => { proc.on('close', ok); proc.on('error', ok); }).then(() => (j.off ? null : look()))
+  };
+};
 
 module.exports = { start, stop, go, smallest, neighbours, sizeIn };

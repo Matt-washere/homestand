@@ -224,7 +224,7 @@ const makeAddons = (x) => {
       if (isBoard) board(); else { body.replaceChildren(); discover(); }
     };
     view.replaceChildren(h('div.pane.gpane', null,
-      h('header.bar1', null, h('h1', null, 'Movies & TV'), seg, h('div.grow'), !window.HomestandTV && h('button.btn', { onclick: () => go('mylist') }, icon('lib', 16), 'Library')), bar, body));
+      h('header.bar1', null, h('h1', null, 'Movies & TV'), seg, h('div.grow'), x.extra?.(), !window.HomestandTV && h('button.btn', { onclick: () => go('mylist') }, icon('lib', 16), 'Library')), bar, body));
     x.onLeave(() => g?.destroy());
     call('vod:catalogs').then((r) => { if (!gone()) { cats = r; show(); } });
   }
