@@ -29,13 +29,20 @@ async function ask(path, { method = 'GET', body, auth = true } = {}) {
   if (!r.ok) throw Object.assign(new Error(`Trakt answered ${r.status}`), { status: r.status });
   return r.status === 204 ? null : r.json().catch(() => null);
 }
+// A renewal can be used only once, so requests made at the same time share it.
+let renewing = null;
 async function token() {
   const t = cfg().token;
   if (!t) throw new Error('Not connected to Trakt.');
-  if (Date.now() < t.expires - 86400e3) return t.access;
+  if (Date.now() < t.expires - 3600e3) return t.access;
+  renewing = renewing || renew(t).finally(() => { renewing = null; });
+  return renewing;
+}
+async function renew(t) {
   const k = keys();
   const r = await fetch(API + '/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000),
     body: JSON.stringify(signed(k, { refresh_token: t.refresh, client_id: k.id, redirect_uri: REDIRECT, grant_type: 'refresh_token' })) });
+  if (r.status === 429 || r.status >= 500) throw new Error(`Trakt answered ${r.status}`); // its trouble, not the sign-in's: try again later
   if (!r.ok) { keep({ token: null }); tell({ signedOut: true }); throw new Error('Trakt signed this device out. Connect again in Settings.'); }
   return save(await r.json()).access;
 }

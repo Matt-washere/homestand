@@ -30,6 +30,7 @@ const trakt = require('./trakt');
 const suggest = require('./suggest');
 const skips = require('./skips');
 const heard = require('./heard');
+const ahead = require('./ahead');
 const downloads = require('./downloads');
 const cast = require('./cast');
 
@@ -166,6 +167,25 @@ let playing = null; // what subtitles should be looked up for
 // For the intro heard: the IMDb number when there is one, else the show itself, and the release.
 const heardKey = () => { const p = (playing.target && playing.target.pick) || {}; const id = String((playing.what && playing.what.id) || '').split(':')[0] || (playing.ref && playing.ref.show) || ''; return `${id}|${p.group || 'any'}`; };
 const shiftKey = () => { const p = (playing.target && playing.target.pick) || {}; return `${String((playing.what && playing.what.id) || '').split(':')[0]}|${p.group || (p.addon ? p.addon + '|' : '') + 'any'}`; };
+// This show's theme isn't known yet: learn it from the episodes after this one. A time from online is only a stand-in,
+// as it was measured on someone else's copy. Add-on shows only, as a TV provider counts connections.
+function listenAhead(duration) {
+  const { ref, target, sid } = playing;
+  const s = store.load();
+  if (s.introListen === false || s.introAhead === false || ref.kind !== 'episode' || !ref.show || !target.addon || target.local || !(duration > 300)) return false;
+  if (!media.ffmpegPath || !media.ffmpegPath()) return false;
+  const key = heardKey();
+  if (heard.theme(key) || heard.others(key, ref.id).length > 1) return false;
+  const first = target.pick && target.pick.addon;
+  const { type, id } = vod.split(ref.id);
+  ahead.start({
+    sid, key, ref, minutes: duration / 60, ffmpeg: media.ffmpegPath(),
+    addons: addons.able('stream', type, id).map((a) => a.id).sort((a, b) => (b === first) - (a === first)),
+    episodes: () => vod.episodes(ref.show), name: async () => (await vod.meta(ref.show)).name, offers: (addon, r) => vod.offers({ addon, ref: r }), link: (r) => vod.resolve(r),
+    input: (t) => media.inputArgs({ ...t, info: { hls: false } }, false)
+  });
+  return true;
+}
 // A title the way subtitle add-ons name it. Playlist titles qualify when the provider gives an IMDb number.
 function subtitleId(ref) {
   if (ref.kind === 'live') return null;
@@ -254,6 +274,7 @@ const handlers = {
     const r = await media.open(ref, target);
     playing = { sid: r.sid, what: subtitleId(ref), target, ref };
     heard.stop();
+    ahead.stop();
     // Listening for the intro: episodes only, on the PC (the TV's player has no ffmpeg to listen with).
     if (ref.kind === 'episode' && store.load().introListen !== false && media.ffmpegPath && media.ffmpegPath()) {
       const sid = r.sid;
@@ -285,8 +306,10 @@ const handlers = {
     if (chapters && chapters.length && parts.intro && skips.fromChapters(chapters, duration).intro) return parts; // the file's own chapters are already right for it
     const by = (store.getState().introShift || {})[shiftKey()] || 0;
     const ear = heard.known(sid); // recognised by its sound: right for this very file
-    return { ...skips.shifted(parts, by), shift: by, ...(ear ? { intro: ear, heard: true } : {}) };
+    return { ...skips.shifted(parts, by), shift: by, ...(ear ? { intro: ear, heard: true } : {}), ...(!ear && listenAhead(duration) ? { ahead: true } : {}) };
   },
+  // ok: whether the player has enough in hand to share the connection
+  'skips:ahead': ({ sid, ok }) => ahead.go(sid, !!ok),
   // The viewer pressed Skip intro this many seconds before it was due: their copy runs that much earlier. Kept for the show and release.
   'skips:learn': ({ sid, shift }) => {
     if (!playing || playing.sid !== sid || !(Math.abs(shift) <= 120) || !/^tt\d+/.test(shiftKey())) return;
@@ -296,6 +319,7 @@ const handlers = {
   },
   close: async () => {
     heard.stop();
+    ahead.stop();
     openCount++;
     trakt.stopped();
     playing = null;

@@ -64,6 +64,14 @@ function print(ffmpeg, pcm) {
 let book = null;
 let where = '';
 const load = () => { if (!book) { try { book = JSON.parse(fs.readFileSync(where, 'utf8')); } catch { book = {}; } } return book; };
+// What's been heard of a show in any release, this one first: the theme sounds the same in all of them, and it's always
+// looked for in the copy that's playing, so it needn't be learned again for another.
+function heardOf(key) {
+  const b = load();
+  const show = key.split('|')[0];
+  const same = show ? Object.keys(b).filter((k) => k !== key && k.startsWith(show + '|')) : [];
+  return [key, ...same].flatMap((k) => (b[k] ? b[k].eps : []));
+}
 let saveT;
 const keep = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { fs.writeFileSync(where + '.tmp', JSON.stringify(book)); fs.renameSync(where + '.tmp', where); } catch { /* next time */ } }, 1500); };
 const pack = (fp) => Buffer.from(Uint32Array.from(fp).buffer).toString('base64');
@@ -109,7 +117,7 @@ async function think(c, piece) {
 // The theme, from episodes where it's already been found: a few seconds of it is enough to know where it is here.
 function recognise(c, piece) {
   if (c.found) return;
-  const eps = (load()[c.key] || { eps: [] }).eps.filter((e) => e.id !== c.id && e.fp);
+  const eps = heardOf(c.key).filter((e) => e.fp);
   for (const e of eps.filter((x) => x.intro)) {
     const B = unpack(e.fp);
     const i0 = Math.max(0, Math.floor((e.intro.s - e.from) / STEP)), i1 = Math.min(B.length, Math.ceil((e.intro.e - e.from) / STEP));
@@ -122,6 +130,7 @@ function recognise(c, piece) {
   }
   // Not found that way: compare with earlier episodes whole. Only a finished match counts, so the end is right too.
   for (const e of eps) {
+    if (e.id === c.id || e.id === c.id + AHEAD) continue; // another copy of this very episode has everything in common with it
     const B = unpack(e.fp);
     const hit = common(piece.fp, B)[0];
     if (!hit || (hit.a + hit.n) * STEP > piece.fp.length * STEP - 5) continue;
@@ -155,7 +164,25 @@ function settle(c, last) {
   keep();
 }
 
+// ---- episodes listened to ahead of time (ahead.js) ----
+// Kept apart from the same episode when it's really watched, since another copy of it can be timed differently.
+const AHEAD = '|ahead';
+const theme = (key) => heardOf(key).some((e) => e.intro);
+// The fingerprints of a show's other episodes, whole enough to compare with.
+const others = (key, id) => heardOf(key).filter((e) => e.id !== id && e.id !== id + AHEAD && e.fp && e.from < 5).map((e) => unpack(e.fp)).filter((fp) => fp.length * STEP > 200);
+// list: [{ id, fp, intro }]. The episode being watched is looked at again right away.
+function learn(key, list) {
+  const b = load();
+  const entry = b[key] || { eps: [] };
+  const fresh = list.map((x) => ({ id: x.id + AHEAD, from: 0, fp: pack(x.fp), intro: x.intro || null, at: Date.now() }));
+  if (!fresh.length) return;
+  entry.eps = [...fresh, ...entry.eps.filter((e) => !fresh.some((x) => x.id === e.id))].slice(0, 4);
+  b[key] = entry;
+  keep();
+  if (cur && cur.key === key) for (const p of cur.pieces) if (p.fp) recognise(cur, p);
+}
+
 // The intro already found for this episode, if any: for the player when it asks.
 const known = (sid) => (cur && cur.sid === sid ? cur.found : null);
 
-module.exports = { setFile: (f) => { where = f; }, start, stop, tap, known, common, print, STEP, RATE, LISTEN };
+module.exports = { setFile: (f) => { where = f; book = null; }, start, stop, tap, known, theme, others, learn, common, print, STEP, RATE, LISTEN, TAIL };

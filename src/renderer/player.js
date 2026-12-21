@@ -58,7 +58,8 @@ const Player = (() => {
   const skipB = h('button.skipb', { hidden: true, onclick: quiet(() => skipPart()) });
   const controls = h('div.controls', { onclick: (e) => e.stopPropagation() }, seekrow,
     h('div.ctlrow', null, playB, nextB, volB, volBox, liveB, h('div.grow'), speedB, ccB, audioB, starB, listB, epsB, cogB, fitB, castB,
-      btn('pip', 'Small window that stays on top of everything (I)', () => small(true)), moreB));
+      btn('pip', 'Picture in picture: add a channel, game or show (I)', () => window.Pip?.toggle()),
+      btn('popout', 'Small window on top of other apps (Shift+I)', () => small(true)), moreB));
   const top = h('div.ptop', null, h('div.pdrag'), btn('left', 'Back (Esc)', () => mini(true)), h('div.ptext', null, title, sub), hdrTag, fpsTag, h('div.grow'), fullB);
   // The small window's own few controls.
   const wipPlay = btn('pause', 'Pause (Space)', () => toggle(), '.big');
@@ -222,9 +223,17 @@ const Player = (() => {
 
   // ---- skipping the intro and recap ----
   async function findParts(info) {
-    const parts = await api.call('skips', { sid: info.sid, chapters: info.chapters || [], duration: info.duration }).catch(() => ({}));
+    const { ahead, ...parts } = await api.call('skips', { sid: info.sid, chapters: info.chapters || [], duration: info.duration }).catch(() => ({}));
     if (now?.info?.sid !== info.sid) return;
+    if (ahead) shareLine(info.sid);
     now.parts = now.parts?.heard ? { ...parts, intro: now.parts.intro, heard: true } : parts;
+  }
+  // The next episodes' sound is being fetched to learn the theme (ahead.js): only while this one has plenty loaded.
+  async function shareLine(sid) {
+    for (let ok = false; now?.info?.sid === sid; await new Promise((r) => setTimeout(r, 1000))) {
+      ok = !!sp.src && sp.ahead() >= (ok ? 8 : Math.min(25, sp.limits().front / 2));
+      if (await api.call('skips:ahead', { sid, ok }).catch(() => 'gone') !== 'working') return;
+    }
   }
   // The theme recognised by its sound (heard.js), which beats any time from online.
   api.on('heard', ({ sid, intro }) => { if (now?.info?.sid === sid && intro) now.parts = { ...(now.parts || {}), intro, heard: true }; });
@@ -802,7 +811,7 @@ const Player = (() => {
     const live = now.ref.kind === 'live';
     const fn = {
       s: () => skipPart(),
-      i: () => small(!small.on), I: () => window.Pip?.toggle(), z: fitNext,
+      i: () => window.Pip?.toggle(), I: () => small(!small.on), z: fitNext,
       ' ': toggle, k: toggle, ArrowLeft: () => skip(-10), ArrowRight: () => skip(10), j: () => skip(-30), l: () => skip(30),
       f: fullScreen, F11: fullScreen, n: next,
       m: mute, c: toggleSubs, g: () => !live && nudge(-0.5), h: () => !live && nudge(0.5),

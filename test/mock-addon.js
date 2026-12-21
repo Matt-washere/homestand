@@ -1,5 +1,6 @@
 'use strict';
 // Pretend add-on for testing. Install http://127.0.0.1:8896/key=SECRET123/manifest.json
+// MOCK_EPS: a folder with 1.mp4, 2.mp4 and 3.mp4, one for each episode, offered in several sizes marked as ready or not.
 // MOCK_MOVIE: another file to serve. MOCK_RATE: bytes a second for it. MOCK_ART: an image to use as every title's lettering. /drop cuts every connection.
 const http = require('http'); const fs = require('fs'); const path = require('path'); const { spawnSync } = require('child_process');
 const M = path.join(__dirname, 'media'); const PORT = +process.env.ADDON_PORT || 8896; const B = `http://127.0.0.1:${PORT}`;
@@ -32,6 +33,7 @@ http.createServer((req, res) => {
   log.push(`${p}${req.headers.range ? ' ' + req.headers.range : ''}${req.headers['x-test'] ? ' x-test=' + req.headers['x-test'] : ''}`);
   if (p === '/notaddon/manifest.json') return json({ hello: 1 });
   if (p === '/final/movie.mp4') return file(req, res, process.env.MOCK_MOVIE || path.join(M, 'movie-h264.mp4'));
+  if (p.startsWith('/ep/')) return file(req, res, p.endsWith('/broken') ? note : path.join(process.env.MOCK_EPS, `${+p.split('/')[2]}.mp4`));
   if (p === '/final/note.mp4') return file(req, res, note);
   if (p === '/s.srt') return res.end('1\r\n00:00:00,500 --> 00:00:30,000\r\n<font color="red">{\\an8}Hello from outside</font>\r\n\r\n2\r\n00:00:31,000 --> 00:01:50,000\r\nSecond line\r\n');
   // ---- a pretend account to import (run the app with HOMESTAND_IMPORT_API set to this server) ----
@@ -47,6 +49,7 @@ http.createServer((req, res) => {
   if (!p.startsWith('/key=SECRET123/')) { res.writeHead(403); return res.end(); }
   const q = p.slice('/key=SECRET123/'.length);
   if (q === 'manifest.json') return json(manifest);
+  if (q.startsWith('play/') && process.env.MOCK_EPS && q.includes('mkshow:1:')) { res.writeHead(302, { Location: `${B}/ep/${q.split('/')[1].split(':')[2]}/${q.split('/')[2]}` }); return res.end(); }
   if (q.startsWith('play/')) { res.writeHead(q.endsWith('dead') ? 404 : 302, { Location: `${B}/final/${q.endsWith('note') ? 'note' : 'movie'}.mp4` }); return res.end(); }
   const [, what, type, id, ex] = q.match(/^(\w+)\/(\w+)\/(.+?)(?:\/([^/]*=.*))?\.json$/) || [];
   const e = Object.fromEntries(new URLSearchParams(ex || ''));
@@ -59,6 +62,8 @@ http.createServer((req, res) => {
   if (what === 'meta') return json({ meta: type === 'movie' ? { ...films.find((f) => f.id === id), runtime: id === 'mk0' ? '95 min' : '2 min', description: 'A film for testing.' } : show });
   if (what === 'stream') {
     const s = (name, end, o = {}) => ({ name, description: `${id} ${name}\n1.2 GB`, url: `${B}/key=SECRET123/play/${id}/${end}`, ...o });
+    if (process.env.MOCK_EPS) return json({ streams: [s('[TB+] Mock 4k', 'big', { description: 'big\n9.1 GB', behaviorHints: { bingeGroup: 'mock-4k', filename: `Mock.${id}.mkv` } }), s('[TB+] Mock 480p', 'small', { description: 'x\n💾 120.5 MB' }), s('[TB+] Mock 360p', 'broken', { description: 'x\n💾 60 MB' }),
+      s('[TB download] Mock 360p', 'mustnot', { description: 'x\n💾 50 MB' }), s('[TB+] Mock wrong', 'wrong', { description: 'x\n💾 45 MB', behaviorHints: { filename: 'Mock.S04E09.mkv' } })] });
     return setTimeout(() => json({ streams: [s('Mock 1080p', 'hd', { behaviorHints: { bingeGroup: 'mock-1080', filename: `${id}.1080p.mkv`, proxyHeaders: { request: { 'X-Test': 'yes' } } } }), s('Mock 720p', 'sd', { behaviorHints: { bingeGroup: 'mock-720', filename: `${id}.720p.mkv` } }),
       s('Not ready', 'note'), s('Dead link', 'dead'), { name: 'P2P', title: 'Swarm', infoHash: 'a'.repeat(40) }, { name: 'Web', externalUrl: 'https://example.com/' }, { name: 'Sneaky', url: 'file:///C:/Windows/win.ini' }] }), 300);
   }

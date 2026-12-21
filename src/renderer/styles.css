@@ -275,8 +275,8 @@ button.pill:hover { background: #ffffff3b; }
 /* what's shown while the picture waits (picture.js) */
 .still { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: contain; background: #000; pointer-events: none; }
 .plogo { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; animation: appear .2s .2s both; }
-.plogo > * { max-width: min(38%, 520px); max-height: 30%; object-fit: contain; filter: drop-shadow(0 3px 18px #000000b0); animation: breathe 1.7s ease-in-out infinite; }
-.plogo b { font-size: clamp(18px, 4vw, 54px); font-weight: 800; line-height: 1.1; text-align: center; max-width: 70%; }
+.plogo > * { max-width: min(17%, 240px); max-height: 13%; object-fit: contain; filter: drop-shadow(0 3px 18px #000000b0); animation: breathe 1.7s ease-in-out infinite; }
+.plogo b { font-size: clamp(14px, 1.8vw, 25px); font-weight: 800; line-height: 1.1; text-align: center; max-width: 40%; }
 @keyframes appear { from { opacity: 0; } }
 @keyframes breathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.07); } }
 video::cue { background: #000000a6; font: 600 1em 'Segoe UI', sans-serif; }

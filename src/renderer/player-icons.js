@@ -9,6 +9,7 @@ const PLAYER_ICONS = {"pip":["0 0 24 24","<path fill=\"currentColor\" d=\"M4 4h1
     crop: line('<path d="M6.500 2.500v15h15M2.500 6.500h15v15"/>'),
     stretch: line('<rect x="2.500" y="5" width="19" height="14" rx="2"/><path d="M9 9l-3 3 3 3M15 9l3 3-3 3M6 12h12"/>'),
     cast: line('<path d="M3 8V6.500A1.500 1.500 0 0 1 4.500 5h15A1.500 1.500 0 0 1 21 6.500v11a1.500 1.500 0 0 1-1.500 1.500H14M3 11.500a7.500 7.500 0 0 1 7.500 7.500M3 15a4 4 0 0 1 4 4M3 18.700v.3h.3"/>'),
+    popout: line('<path d="M11 5H5.500A2 2 0 0 0 3.500 7v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5.500M14.500 3.500h6v6M20.500 3.500L11.500 12.500"/>'),
     more: ['0 0 24 24', '<g fill="currentColor"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></g>']
   });
 }

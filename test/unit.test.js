@@ -270,3 +270,47 @@ test('black bars are found, and dark pictures say nothing', () => {
   assert.deepEqual(blackEdges(pic(160, 90, () => true), 160, 90), { l: 0, t: 0, r: 0, b: 0 });
   assert.equal(blackEdges(pic(160, 90, (x, y) => x < 10 && y < 10), 160, 90), null);
 });
+
+test('learning an intro ahead of time only takes small copies that are ready', () => {
+  const { smallest, neighbours, sizeIn } = require('../src/main/ahead');
+  assert.equal(sizeIn('👤 88 💾 7.61 GB ⚙️'), 7.61e9);
+  assert.equal(sizeIn('151.75 MB'), 151.75e6);
+  const o = (n, name, text, more) => ({ n, how: 'play', name, text, file: '', size: 0, ...more });
+  const pick = smallest([
+    o(1, '[TB+] Torrentio 4k', '7.61 GB'), o(2, '[TB download] Torrentio', '150 MB'), o(3, '[TB+] Torrentio', 'Show - [1x02]\n151.75 MB'),
+    o(4, '[TB⚡] Comet 720p', '', { size: 400e6, file: 'Show.S01E02.mkv' }), o(5, '[TB⚡] Comet', '', { size: 160e6, file: 'Show.S01E03.mkv' }),
+    o(6, 'Direct', '200 MB'), o(7, '[TB⚡] Sample', '20 MB'), o(8, '[TB⏳] Comet', '170 MB'), o(9, '[TB⚡] Comet', 'whole season, no size'), o(10, '[TB+] P2P', '180 MB', { how: '' })
+  ], { s: 1, e: 2, minutes: 45 });
+  assert.deepEqual(pick.map((x) => x.n), [3, 4]);
+  const two = [o(1, '[TB+]', '', { size: 150e6, file: 'Talking.Bad.S01E02.mp4' }), o(2, '[TB+]', '', { size: 160e6, file: "Breaking.Bad.S01E02.mkv" })];
+  assert.deepEqual(smallest(two, { title: 'Breaking Bad', s: 1, e: 2, minutes: 45 }).map((x) => x.n), [2, 1]); // the right show first
+  const eps = [[1, 1], [1, 2], [1, 3], [2, 1], [2, 2]].map(([s, e]) => ({ id: s + ':' + e, s, e }));
+  assert.deepEqual(neighbours(eps, '1:1', 2).map((x) => x.id), ['1:2', '1:3']);
+  assert.deepEqual(neighbours(eps, '1:2', 2).map((x) => x.id), ['1:3', '1:1']);
+  assert.deepEqual(neighbours(eps, '2:2', 2).map((x) => x.id), ['2:1']);
+});
+
+test('Trakt: watching is reported, and the sign-in is renewed once and survives an outage', async () => {
+  const seen = []; let down = true;
+  const srv = require('http').createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }).on('end', () => {
+    seen.push([q.url, q.headers.authorization, b && JSON.parse(b)]); r.setHeader('content-type', 'application/json');
+    if (q.url === '/oauth/token') { if (down) { r.writeHead(503); return r.end('{}'); } return setTimeout(() => r.end(JSON.stringify({ access_token: 'new', refresh_token: 'r2', expires_in: 86400 })), 50); }
+    return r.end(q.url.includes('activities') ? '{"movies":{},"episodes":{}}' : '[]');
+  }); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  process.env.HOMESTAND_TRAKT_API = 'http://127.0.0.1:' + srv.address().port;
+  const store = require('../src/main/store'); const file = require.resolve('../src/main/trakt'); delete require.cache[file]; const trakt = require(file);
+  const was = store.load().trakt;
+  try {
+    store.save({ trakt: { id: 'x'.repeat(30), token: { access: 'old', refresh: 'r1', expires: Date.now() - 1000 } } });
+    await assert.rejects(trakt.sync(true)); assert.ok(trakt.status().on, 'still signed in after an outage');
+    down = false; seen.length = 0;
+    await Promise.all([trakt.sync(true), trakt.sync(true)]);
+    assert.equal(seen.filter(([u]) => u === '/oauth/token').length, 1); assert.equal(trakt.status().error, '');
+    seen.length = 0;
+    const ref = { kind: 'episode', id: 'a|series|tt0903747:2:4', show: 'a|series|tt0903747', s: 2, e: 4 };
+    trakt.progress({ ref, pos: 10, dur: 100 }); trakt.progress({ ref, pos: 95, dur: 100 }); trakt.stopped();
+    for (let i = 0; i < 50 && seen.length < 2; i++) await new Promise((ok) => setTimeout(ok, 20));
+    assert.deepEqual(seen.map(([u, a, b]) => [u, a, b.show.ids.imdb, b.episode, b.progress]), [['/scrobble/start', 'Bearer new', 'tt0903747', { season: 2, number: 4 }, 10], ['/scrobble/stop', 'Bearer new', 'tt0903747', { season: 2, number: 4 }, 95]]);
+  } finally { store.save({ trakt: was }); delete process.env.HOMESTAND_TRAKT_API; srv.close(); }
+});

@@ -30,6 +30,7 @@ const DEFAULTS = {
   guideBackup: true,     // fill holes in the provider's TV guide from a free US one
   skipLookup: true,      // ask IntroDB where an episode's intro and recap are
   introListen: true,     // PC: recognise intros by their sound (heard.js)
+  introAhead: true,      // PC: learn a new show's intro from its next episodes, in the background (ahead.js)
   area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
   nav: ['home', 'sports', 'guide', 'vod', 'search'], // sidebar order
   navHidden: [],

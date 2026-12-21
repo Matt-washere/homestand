@@ -75,6 +75,7 @@ const makeSettings = (x) => {
         toggle('subBold', 'Bold', '', paint)),
       card('Watching', toggle('autoNext', 'Play the next episode automatically', 'When an episode ends, start the one after it.'),
         !TV && toggle('introListen', 'Recognize intros by their sound', 'Listens to the start of each episode and learns a show’s theme song, then shows Skip intro at the right moment for your copy, from the second or third episode on. Nothing is sent anywhere.'),
+        !TV && toggle('introAhead', 'Learn intros before you need them', 'The first time you play a show from an add-on, quietly fetches the start of the next two episodes to learn the theme song, usually in time for the first one. Uses the smallest copies that are ready, once for each show, and waits while your video is loading. Needs the setting above.'),
         toggle('skipLookup', 'Find intros and recaps online', 'Shows Skip intro and Skip recap on episodes, using IntroDB, a free community list of timings. It’s sent the show’s IMDb number, season and episode. Chapters marked in the file are used either way.'),
         !TV && toggle('pauseMin', 'Pause when minimized', 'Pauses when you minimize the window.'),
         TV && toggle('matchRate', 'Match the TV to the film’s frame rate', 'Stops the slight judder of 24 fps films on a 60 Hz TV. The screen goes dark for a second or two when a film starts and after it ends. Only switches when it helps; live TV never switches.')),
@@ -171,7 +172,7 @@ const makeSettings = (x) => {
     return [
       card('Anywhere', line('Search', 'Ctrl', '+', 'K'), line('Interface size', 'Ctrl', '+', '−', 'or', 'Ctrl', '+', 'Plus', 'or', 'Ctrl', '+', '0'), line('Full screen', 'F11'), line('Close a title', 'Esc')),
       card('Player', line('Play or pause', 'Space'), line('Skip 10 seconds', '←', 'or', '→'), line('Skip 30 seconds', 'J', 'or', 'L'), line('Volume', '↑', 'or', '↓'), line('Mute', 'M'), line('Full screen', 'F'),
-        line('Next episode', 'N'), line('Skip intro or recap', 'S'), !TV && line('Small window on top of other apps', 'I'), !TV && line('Second picture in Homestand', 'Shift', '+', 'I'), !TV && line('Fit, crop or stretch the picture', 'Z'), line('Playback speed', '[', 'or', ']'), line('Subtitles on or off', 'C'), line('Subtitle size', '-', 'or', '='), line('Subtitle timing (add-on subtitles)', 'G', 'or', 'H'), line('Leave full screen, or shrink the player', 'Esc')),
+        line('Next episode', 'N'), line('Skip intro or recap', 'S'), !TV && line('Picture in picture: add a second video', 'I'), !TV && line('Small window on top of other apps', 'Shift', '+', 'I'), !TV && line('Fit, crop or stretch the picture', 'Z'), line('Playback speed', '[', 'or', ']'), line('Subtitles on or off', 'C'), line('Subtitle size', '-', 'or', '='), line('Subtitle timing (add-on subtitles)', 'G', 'or', 'H'), line('Leave full screen, or shrink the player', 'Esc')),
       card('TV guide and channels', line('Move around the guide', '↑', '↓', '←', '→'), line('Watch, then full screen', 'Enter'), line('Change channel', 'Page Up', 'or', 'Page Down'))
     ];
   }

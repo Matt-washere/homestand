@@ -241,6 +241,9 @@ async function fetchStreams({ addon, ref }) {
   });
 }
 
+// The same list with each file's own name and size, for choosing one without the viewer (ahead.js).
+const offers = async (q) => (await streams(q)).map((x) => { const { s } = found.get(x.n); const h = s.behaviorHints || {}; return { ...x, file: str(h.filename, 300), size: +h.videoSize || 0 }; });
+
 const nameOf = (s) => str((s.behaviorHints && s.behaviorHints.filename) || s.description || s.title || s.name, 400);
 const groupOf = (s) => str(s.behaviorHints && s.behaviorHints.bingeGroup, 400);
 // Carrying on with a title: the very same file if it's still offered, or for another episode the
@@ -388,4 +391,4 @@ function tidy() {
   for (const id of Object.keys(st.picks)) if (!keep.has(id)) delete st.picks[id];
 }
 
-module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, episodes, countEpisodes, counts, streamers, streams, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };
+module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, episodes, countEpisodes, counts, streamers, streams, offers, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };
