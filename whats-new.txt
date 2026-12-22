@@ -1,4 +1,6 @@
-Shows you’re caught up on stay in Continue watching, grayed out, with the day the next episode comes out
-New episodes move a show to the front, with how many came out: +1, +2
-Announced episodes with no date yet say so, and no longer look ready to play
-On Android TV: all of the above
+Trailers while you browse: rest on a featured title or open a movie or show, and its trailer starts behind it. Off to begin with; turn it on in Settings, under Player
+Focus trailer hides everything but the trailer, and Mute or Unmute is right beside it
+Trailer volume in Settings
+Anime trailers: an English dubbed one first, when there is one
+Title pages are tidier: the text and buttons sit together at the bottom again, and Like and Love stay in line
+On Android TV: trailers while you browse, Focus trailer, volume and dubbed anime trailers

@@ -102,11 +102,11 @@
 .dart.wide { width: 156px; }
 .dart .dimg, .dart img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .dhit:hover .pplay { opacity: .94; }
-.dtext { min-width: 0; flex: 1; display: grid; gap: 4px; }
-.dtext b { font-size: 16px; }
-.dtext > span:not(.pbar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dtext small { color: var(--dim); font-size: 13px; }
-.dtext .pbar { position: static; display: block; max-width: 420px; height: 4px; margin-top: 4px; border-radius: 4px; background: #ffffff24; overflow: hidden; }
-.dtext .pbar i { display: block; height: 100%; background: var(--blue); }
+.dltext { min-width: 0; flex: 1; display: grid; gap: 4px; }
+.dltext b { font-size: 16px; }
+.dltext > span:not(.pbar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dltext small { color: var(--dim); font-size: 13px; }
+.dltext .pbar { position: static; display: block; max-width: 420px; height: 4px; margin-top: 4px; border-radius: 4px; background: #ffffff24; overflow: hidden; }
+.dltext .pbar i { display: block; height: 100%; background: var(--blue); }
 .dbtn { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; color: var(--dim); }
 .dbtn:hover { background: #ffffff1c; color: var(--text); }

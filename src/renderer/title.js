@@ -21,6 +21,7 @@ const makeTitle = (x) => {
     const box = h('div.details', null, h('button.btn.backb', { onclick: close }, icon('left', 16), 'Back'), h('div.spin.inline'));
     view.append(box);
     view.classList.add('under');
+    Preview.off();
     let d;
     try { d = await api.call('details', { kind, id }); }
     catch (e) { box.lastChild.replaceWith(h('div.empty', null, e.message)); return; }
@@ -149,11 +150,13 @@ const makeTitle = (x) => {
     else if (d.addon) side.replaceChildren(...Addons.sources({ kind: 'movie', id }, 'Sources', (n) => playMovie(d, part(P[id]) ? P[id].pos : 0, n), null, { anime: d.anime }));
 
     paint();
+    const clip = h('div.pview');
     box.replaceChildren(...[
-      d.back && h('img.backdrop', { src: d.back, alt: '', onerror: (e) => e.target.remove() }), h('div.shade'),
+      d.back && h('img.backdrop', { src: d.back, alt: '', onerror: (e) => e.target.remove() }), clip, h('div.shade'),
       h('div.dinfo', null, h('button.btn.backb', { onclick: close }, icon('left', 16), 'Back'), head, text),
       (kind === 'series' || d.addon) && side
     ].filter(Boolean));
+    Preview.on(clip, { id, kind });
     if (eps.length) {
       drawEps();
       if (scroll != null) list.scrollTop = scroll; else { const c = list.querySelector('.cur'); if (c) list.scrollTop = c.offsetTop - list.offsetTop - (list.clientHeight - c.offsetHeight) / 2; } // scrollIntoView would nudge the whole page as well

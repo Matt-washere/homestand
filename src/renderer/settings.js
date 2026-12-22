@@ -20,6 +20,12 @@ const makeSettings = (x) => {
   const row = (name, hint, ...control) => h('label.set', null, label(name, hint), ...control);
   const toggle = (key, name, hint, then) => row(name, hint, h('input', { type: 'checkbox', checked: !!S().settings[key], onchange: async (e) => { await save({ [key]: e.target.checked }); then?.(); } }));
   const choose = (key, name, hint, opts, then) => row(name, hint, h('select', { onchange: async (e) => { await save({ [key]: opts[e.target.selectedIndex][0] }); then?.(); } }, opts.map(([v, t]) => h('option', { selected: v === S().settings[key] }, t))));
+  // A percentage: a slider with a mouse, a list with a remote.
+  const percent = (key, name, hint) => {
+    if (TV) return choose(key, name, hint, [...new Set([5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, S().settings[key]])].sort((a, b) => a - b).map((n) => [n, `${n}%`]));
+    const said = h('output', null, `${S().settings[key]}%`);
+    return row(name, hint, h('div.pct', null, h('input', { type: 'range', min: '0', max: '100', step: '1', value: String(S().settings[key]), 'aria-label': name, oninput: (e) => { said.textContent = `${e.target.value}%`; }, onchange: (e) => save({ [key]: +e.target.value }) }), said));
+  };
   const card = (name, ...rows) => h('section.sgroup', null, name && h('h2', null, name), h('div.scard', null, ...rows.flat().filter(Boolean)));
 
   // ---- sections ----
@@ -74,7 +80,10 @@ const makeSettings = (x) => {
         choose('subBack', 'Background', '', [['transparent', 'None'], ['#000000a6', 'Shaded'], ['#000000', 'Solid black']], paint),
         colour('subOutline', 'Outline', true),
         toggle('subBold', 'Bold', '', paint)),
-      card('Watching', toggle('autoNext', 'Play the next episode automatically', 'When an episode ends, start the one after it.'),
+      card('Watching', choose('autoTrailer', 'Play trailers while browsing', 'Rest on a featured title or open a movie or show, and its trailer starts behind it after about 5 seconds. Trailers come from YouTube and use more data.', [['', 'Off'], ['muted', 'Muted'], ['sound', 'With sound']]),
+        toggle('trailerDub', 'Dubbed trailers for anime', 'Plays an English dubbed trailer when a show or movie has one. Otherwise you get the usual one, often in Japanese with subtitles.'),
+        percent('trailerVol', 'Trailer volume', 'For trailers that start by themselves with sound.'),
+        toggle('autoNext', 'Play the next episode automatically', 'When an episode ends, start the one after it.'),
         !TV && toggle('liveRewind', 'Pause and rewind live TV', 'Keeps up to the last 30 minutes of the channel you’re watching on this PC, so you can pause it or go back. HD takes 1 to 2 GB, and 4K about 6. It’s deleted when you change the channel or stop. Starts with the next channel you open.'),
         toggle('introListen', 'Recognize intros by their sound', 'Listens to the start of each episode and learns a show’s theme song, then shows Skip intro at the right moment for your copy, from the second or third episode on. Nothing is sent anywhere.'),
         toggle('introAhead', 'Learn intros before you need them', 'The first time you play a show from an add-on, quietly fetches the start of the next two episodes to learn the theme song, usually in time for the first one. Uses the smallest copies that are ready, once for each show, and waits while your video is loading. Needs the setting above.'),

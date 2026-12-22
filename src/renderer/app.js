@@ -188,10 +188,11 @@ const App = (() => {
     let turn = 0;
     let paused = false;
     const pic = h('div.hpic');
+    const clip = h('div.pview'); // a trailer, if those start by themselves
     const text = h('div.htext');
     const segs = items.map((_, i) => h('button.hseg', { 'aria-label': `Show title ${i + 1} of ${items.length}`, onclick: () => show(i) }, h('i')));
     const pauseB = h('button.arrow', { onclick: () => { paused = !paused; paint(); } });
-    const el = h('section.hero', { 'aria-label': 'Featured' }, pic, text, h('div.hnav', null,
+    const el = h('section.hero', { 'aria-label': 'Featured' }, pic, clip, text, h('div.hnav', null,
       h('button.arrow', { 'aria-label': 'Previous title', onclick: () => show(at - 1) }, icon('left', 16)), h('div.hsegs', null, segs),
       h('button.arrow', { 'aria-label': 'Next title', onclick: () => show(at + 1) }, icon('right', 16)), pauseB));
     const paint = () => {
@@ -210,6 +211,7 @@ const App = (() => {
       segs.forEach((s) => s.classList.remove('on'));
       void el.offsetWidth; // restart the bar even when only one title is shown
       segs[at].classList.add('on');
+      Preview.on(clip, it, (on) => el.classList.toggle('clipping', on));
       const img = d.back ? h('img' + (turn % 2 ? '' : '.away'), { src: d.back, alt: '', draggable: false }) : h('span');
       img.onerror = () => img.remove();
       img.onload = () => { img.classList.add('in'); setTimeout(() => { while (pic.children.length > 1 && pic.lastChild === img) pic.firstChild.remove(); }, 1500); };
@@ -501,7 +503,7 @@ const App = (() => {
           const row = h('div.drow', null,
             h('button.dhit', { disabled: !ready, onclick: () => savedPlay(savedList.find((y) => y.id === x.id) || x) },
               h('span.dart' + (x.pics.still ? '.wide' : ''), null, art(x.pics.still || x.pics.logo || x.logo, x.title, 'dimg'), ready && h('span.pplay', null, icon('play', 20))),
-              h('span.dtext', null, h('b', null, x.title), x.sub && h('span', null, x.sub), h('small'), x.state !== 'done' && h('span.pbar', null, h('i')))),
+              h('span.dltext', null, h('b', null, x.title), x.sub && h('span', null, x.sub), h('small'), x.state !== 'done' && h('span.pbar', null, h('i')))),
             (x.state === 'going' || x.state === 'waiting') && tool('pause', 'Pause this download', () => does(x, 'pause')),
             x.state === 'paused' && tool('play', 'Carry on downloading', () => does(x, 'resume')),
             x.state === 'failed' && h('button.btn', { onclick: () => does(x, 'resume') }, 'Try again'),
@@ -515,7 +517,7 @@ const App = (() => {
         const x = list.find((y) => y.id === row.dataset.id);
         if (!x) continue;
         row.querySelector('small').textContent = savedWords(x);
-        const bar = row.querySelector('.dtext .pbar i');
+        const bar = row.querySelector('.dltext .pbar i');
         if (bar) bar.style.width = `${x.size ? x.got / x.size * 100 : 0}%`;
       }
     };
@@ -1145,13 +1147,14 @@ const App = (() => {
     if (e.ctrlKey && (e.key === 'k' || e.key === 'f')) { e.preventDefault(); if (Player.isFull()) Player.key({ key: 'Escape' }); go('search'); return; }
     if (e.ctrlKey && ['+', '=', '-', '_', '0'].includes(e.key)) { e.preventDefault(); zoom(e.key === '0' ? 0 : e.key === '-' || e.key === '_' ? -1 : 1); return; }
     if (sheet.open || e.ctrlKey || e.altKey || e.metaKey) return;
+    if (Preview.press(e.key)) { e.preventDefault(); return; }
     if (Trailer.info().open && (e.key === 'Escape' || (e.key !== 'Enter' && e.key !== 'Tab' && e.target.tagName !== 'INPUT'))) { if (Trailer.press(e.key)) e.preventDefault(); return; }
     if (Player.key(e)) { e.preventDefault(); return; }
     if (e.key === 'F11') { e.preventDefault(); api.call('fullscreen'); }
     if (e.key === 'Escape' && !document.querySelector('dialog[open]')) Title.close(); // Esc closes the window on top first
   });
   const had = () => (S.counts.live || 0) + (S.counts.movie || 0) + (S.counts.series || 0);
-  const changed = debounce(() => { if (!Player.isFull() && !document.querySelector('.details')) refreshPage?.(); }, 250);
+  const changed = debounce(() => { if (!Player.isFull() && !document.querySelector('.details') && !Preview.info().focus) refreshPage?.(); }, 250);
   api.on('status', (d) => {
     const before = had();
     const sig = JSON.stringify([S.status.loading, S.status.errors, S.status.guideAt, S.status.factsAt, S.counts]);

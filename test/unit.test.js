@@ -418,3 +418,14 @@ test('episodes with no date after the last one out are announced, not out', () =
   assert.deepEqual(l.map((e) => !!e.tba), [false, false, false, true, false]);
   assert.ok(require('../src/main/vod').episodesOf({ videos: [{ id: 'a', season: 1, episode: 1 }, { id: 'b', season: 1, episode: 2 }] }, 'series').every((e) => !e.tba)); // a list without dates says nothing
 });
+
+test('anime trailers: dubbed ones are told apart by their titles', () => {
+  const { score } = require('../src/main/dubs');
+  const s = (title, by = 'Crunchyroll') => score({ title, by });
+  assert.ok(s('Solo Leveling | DUB TRAILER') > s('Solo Leveling | OFFICIAL TRAILER'));
+  assert.ok(s('Black Clover – SimulDub™ Trailer') > s('Black Clover CONTINUES | OFFICIAL PREVIEW'));
+  assert.ok(s('Official English Dub Trailer') >= s('Official English Trailer 2'));
+  assert.ok(s('OFFICIAL English Subtitled Trailer 3', 'Crunchyroll Dubs') < s('Official Trailer'));
+  assert.ok(s('2022年10月新番《鏈鋸人》30秒預告') < s('MAIN TRAILER'));
+  assert.equal(s('Dublin Nights | Trailer'), 0);
+});

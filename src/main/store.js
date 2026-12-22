@@ -21,6 +21,9 @@ const DEFAULTS = {
   zoom: 1,
   blurNew: false,        // blur pictures of episodes not watched yet
   pauseMin: false,       // pause when the window is minimized
+  autoTrailer: '',       // play trailers while browsing: off (empty), 'muted' or 'sound'
+  trailerDub: true,      // anime: a dubbed trailer first, when there is one
+  trailerVol: 30,        // how loud those are, in percent
   matchRate: true,       // TV: switch the screen's refresh rate to suit a film
   homeRows: { sports: 'auto', live: 'auto', vod: 'auto' }, // auto, show or hide
   ffmpegDir: '',

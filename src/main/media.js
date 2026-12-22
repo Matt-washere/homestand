@@ -331,14 +331,15 @@ function readCues(buf, emit) {
 // YouTube only plays inside pages that have a web address, which the app's own window doesn't. This small page
 // does; it holds the player and passes messages between it and the window.
 const EMBED = 'https://www.youtube-nocookie.com';
-const embed = (id, controls) => `${EMBED}/embed/${id}?autoplay=1&rel=0&playsinline=1&iv_load_policy=3&enablejsapi=1&controls=${controls ? 1 : 0}`;
-const trailer = (id) => `http://127.0.0.1:${port}/${TOKEN}/trailer/${id}`;
-function trailerPage(id, res) {
+const embed = (id, controls, quiet) => `${EMBED}/embed/${id}?autoplay=1${quiet ? '&mute=1&disablekb=1' : ''}&rel=0&playsinline=1&iv_load_policy=3&enablejsapi=1&controls=${controls ? 1 : 0}`;
+// quiet: the ones that start by themselves, muted and without controls.
+const trailer = (id, quiet) => `http://127.0.0.1:${port}/${TOKEN}/trailer/${id}${quiet ? '?quiet' : ''}`;
+function trailerPage(id, res, quiet) {
   if (!/^[\w-]{6,20}$/.test(id || '')) { res.writeHead(404); return res.end(); }
   const n = crypto.randomBytes(12).toString('hex');
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'strict-origin-when-cross-origin', 'Content-Security-Policy': `default-src 'none'; frame-src ${EMBED}; script-src 'nonce-${n}'; style-src 'unsafe-inline'` });
   return res.end(`<!DOCTYPE html><title>Trailer</title><style>html,body{margin:0;height:100%;background:#000;overflow:hidden}iframe{width:100%;height:100%;border:0}</style>
-<iframe src="${embed(id, true)}&origin=http://127.0.0.1:${port}" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
+<iframe src="${embed(id, !quiet, quiet)}&origin=http://127.0.0.1:${port}" allow="autoplay; encrypted-media; fullscreen" allowfullscreen></iframe>
 <script nonce="${n}">const f=document.querySelector('iframe').contentWindow;addEventListener('message',(e)=>{if(e.source===f)parent.postMessage(e.data,'*');else if(e.source===parent)f.postMessage(e.data,'${EMBED}')})</script>`);
 }
 
@@ -355,7 +356,7 @@ function cuesFrom(p, emit) {
 async function serve(req, res) {
   const u = new URL(req.url, 'http://x');
   const [, tok, sid, clip] = u.pathname.split('/');
-  if (tok === TOKEN && sid === 'trailer') return trailerPage(clip, res);
+  if (tok === TOKEN && sid === 'trailer') return trailerPage(clip, res, u.searchParams.has('quiet'));
   const s = cur && cur.sid === sid ? cur : tiles.get(sid);
   if (tok !== TOKEN || !s || !s.info) { res.writeHead(404); return res.end(); }
   if (s.keep) return serveKept(s, u.searchParams, res);

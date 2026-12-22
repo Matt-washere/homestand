@@ -730,6 +730,20 @@ kbd { min-width: 34px; padding: 7px 11px; border-radius: 8px; background: #fffff
 .pbar.wide { position: static; width: 100%; height: 8px; border-radius: 4px; background: #ffffff24; overflow: hidden; }
 .pbar.wide i { display: block; height: 100%; background: var(--blue); }
 
+/* ===== trailers that start by themselves ===== */
+.pview { position: absolute; inset: 0; overflow: hidden; opacity: 0; transition: opacity .9s ease; pointer-events: none; }
+.pview.in { opacity: 1; }
+.pview iframe { position: absolute; border: 0; top: 50%; left: 50%; width: max(100%, 177.78vh); aspect-ratio: 16/9; transform: translate(-50%, -50%); }
+.details .pview { -webkit-mask: linear-gradient(90deg, #0000 4%, #0005 26%, #000 52%); mask: linear-gradient(90deg, #0000 4%, #0005 26%, #000 52%); }
+.hero .pview { bottom: -40px; -webkit-mask: linear-gradient(#000 60%, #0000 98%); mask: linear-gradient(#000 60%, #0000 98%); }
+.hero .pview iframe { top: 0; left: auto; right: 0; width: auto; height: 100%; transform: none; -webkit-mask: linear-gradient(90deg, #0000 8%, #000 52%); mask: linear-gradient(90deg, #0000 8%, #000 52%); }
+/* The still picture goes while a trailer plays, so it can't be seen through it. */
+.hpic, .backdrop { transition: opacity .9s ease; }
+.clipping .hpic, .backdrop:has(+ .pview.in) { opacity: 0; }
+.clipping .hseg i { animation-play-state: paused; }
+.pview + .shade, .pview + .tvshade { transition: opacity .9s ease; }
+.pview.in + .shade, .pview.in + .tvshade { opacity: .25; }
+
 /* ===== trailer ===== */
 #trailer { position: fixed; inset: 0; z-index: 60; background: #000; display: flex; flex-direction: column; outline: none; }
 #trailer[hidden] { display: none; }
@@ -851,3 +865,31 @@ kbd { min-width: 34px; padding: 7px 11px; border-radius: 8px; background: #fffff
 .cont.wait .pname { color: var(--dim); }
 .cdue { position: absolute; left: 12px; bottom: auto; top: calc(226px * 1.5 - 44px); padding: 5px 11px; border-radius: 99px; background: #0b0c16d9; font-size: 13px; font-weight: 600; }
 .badge.plus { top: 10px; left: 10px; min-width: 38px; padding: 4px 11px; border-radius: 99px; background: #1c9d56; font-size: 15px; text-align: center; }
+
+.pct { display: flex; align-items: center; gap: 14px; flex: none; }
+.pct input { width: 200px; accent-color: var(--accent, #3b7bff); }
+.pct output { min-width: 46px; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---- while a trailer plays by itself: focus it, or turn its sound on and off ---- */
+.tctl { position: absolute; z-index: 4; display: flex; gap: 10px; animation: tctl .5s ease both; transition: opacity .5s ease; }
+@keyframes tctl { from { opacity: 0; } }
+.tctl button { display: flex; align-items: center; gap: 9px; height: 42px; padding: 0 18px 0 15px; border-radius: 99px; font-size: 14px; font-weight: 600; color: #fff; background: #12142299; border: 1px solid #ffffff2e; backdrop-filter: blur(14px); -webkit-app-region: no-drag; }
+.tctl button:hover { background: #fff; color: #12142a; }
+.hero > .tctl { right: 30px; bottom: 64px; }
+.details > .tctl { top: 48px; right: 30px; }
+.details:has(.dside) > .tctl { right: 468px; }
+@media (max-width: 1150px) { .details:has(.dside) > .tctl { right: 388px; } }
+/* Focused: only the trailer and its buttons are left, on black. */
+.focusing > * { visibility: hidden !important; }
+.focusing .pview.alone { visibility: visible; position: fixed; inset: 0 !important; z-index: 50; background: #000; -webkit-mask: none !important; mask: none !important; }
+.focusing .pview.alone iframe { top: 50% !important; left: 50% !important; right: auto !important; width: min(100vw, 177.78vh) !important; height: auto !important; transform: translate(-50%, -50%) !important; -webkit-mask: none !important; mask: none !important; }
+.focusing .tctl { visibility: visible; position: fixed !important; z-index: 51; inset: auto 30px 30px auto !important; }
+.focusing .tctl.still { opacity: 0; }
+.restful { cursor: none; }
+
+/* The buttons on a title's page may run wider than its text, so Like and Love stay on the same line. */
+.dtext { max-width: none; container-type: inline-size; }
+.dtext > :not(.acts) { max-width: 760px; }
+@container (max-width: 880px) { .dinfo .acts { gap: 8px; } .dinfo .acts .btn { padding: 8px 15px; gap: 8px; font-size: 14px; } .dinfo .act { width: 42px; } }
+@container (max-width: 720px) { .dinfo .acts .btn .left { display: none; } }
+.dinfo .acts { flex: none; align-content: flex-start; } /* in a small window that does wrap, the second line sits right under the first */

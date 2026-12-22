@@ -20,6 +20,7 @@ function carryOver() {
 const store = require('./store');
 const catalog = require('./catalog');
 const info = require('./info');
+const dubs = require('./dubs');
 const sports = require('./sports');
 const media = require('./media');
 const addons = require('./addons');
@@ -62,6 +63,11 @@ function title(id) {
   return it ? { ...catalog.card(it), kind: it.k } : null;
 }
 const titles = (ids) => ids.map(title).filter(Boolean);
+// A title's trailers, best first. For anime that's a dubbed one, unless that's turned off.
+async function trailersOf(id, kind) {
+  const { ids, anime } = await (vod.mine(id) ? vod.trailersFor(id) : info.trailers(kind, id)).catch(() => ({ ids: [] }));
+  return (anime && store.load().trailerDub !== false ? await dubs.first(ids) : ids).slice(0, 5);
+}
 const viaAddons = () => store.load().vodMode === 'addons';
 const epLabel = (e) => `S${e.s} E${e.e}${e.title ? ' · ' + e.title : ''}`;
 
@@ -449,8 +455,13 @@ const handlers = {
   'vod:streamers': (ref) => vod.streamers(ref),
   'vod:streams': (q) => vod.streams(q),
   'vod:because': () => (viaAddons() ? vod.because() : null),
-  'vod:trailer': (id) => vod.trailerIds(id).map((v) => media.trailer(v)),
-  'vod:trailer:web': (id) => { const [v] = vod.trailerIds(id); if (v) shell.openExternal(`https://www.youtube.com/watch?v=${v}`); },
+  'vod:trailer': async (id) => (await trailersOf(id)).map((v) => media.trailer(v)),
+  // For trailers that start by themselves: the ids to try, and the page that plays the first.
+  'vod:trailer:auto': async ({ kind, id }) => {
+    const ids = await trailersOf(id, kind);
+    return { ids, url: ids.length ? media.trailer(ids[0], true) : '' };
+  },
+  'vod:trailer:web': async (id) => { const [v] = await trailersOf(id); if (v) shell.openExternal(`https://www.youtube.com/watch?v=${v}`); },
   'vod:web': (n) => { const u = vod.webLink(n); if (u) shell.openExternal(u); },
   'addon:add': async (link) => { const name = await addons.install(link); return { ...boot(), name }; },
   'addon:remove': (id) => { addons.remove(id); return boot(); },

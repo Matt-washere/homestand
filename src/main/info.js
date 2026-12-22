@@ -28,6 +28,21 @@ async function identify(kind, name, year, imdb) {
   return hit ? hit.id : '';
 }
 
+// The YouTube ids of a title's trailers, from Cinemeta-style details.
+const clips = (m) => [...new Set([...[].concat(m?.trailerStreams || []).map((t) => t && t.ytId), ...[].concat(m?.trailers || []).map((t) => t && t.source)].filter((t) => typeof t === 'string' && /^[\w-]{6,20}$/.test(t)))].slice(0, 10);
+// For a title from the playlist, which says nothing about trailers itself.
+const found = new Map();
+async function trailers(kind, id) {
+  const it = catalog.get(id);
+  if (!it || !['movie', 'series'].includes(kind) || !store.load().fetchInfo) return { ids: [], anime: false };
+  if (found.has(id)) return found.get(id);
+  const imdb = await identify(kind, it.name, it.year, it.imdb);
+  const m = imdb ? (await getJson(`https://v3-cinemeta.strem.io/meta/${kind}/${imdb}.json`)).meta : null;
+  const l = { ids: clips(m), anime: !!m && (m.genres || m.genre || []).includes('Animation') && /japan/i.test(m.country || '') };
+  found.set(id, l);
+  return l;
+}
+
 async function fetchMeta(kind, id) {
   const { meta: m } = await getJson(`https://v3-cinemeta.strem.io/meta/${kind}/${id}.json`);
   return m && {
@@ -78,4 +93,4 @@ async function show(id) {
   const eps = (m.videos || []).map((v) => ({ s: +(v.season ?? 1), e: +(v.episode ?? v.number ?? 0), title: v.name || v.title || '', at: Date.parse(v.released || v.firstAired || '') || 0 }));
   return { key: id, name: m.name, imdb, anime: (m.genres || m.genre || []).includes('Animation') && /japan/i.test(m.country || ''), status: m.status || '', eps };
 }
-module.exports = { details, show, clean };
+module.exports = { details, show, clean, clips, trailers };
