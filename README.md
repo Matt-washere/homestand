@@ -6,7 +6,7 @@
 
 **Live TV, sports, movies and shows in one app, for Windows and Android TV.** Bring your own M3U playlist, your own add-ons, or both.
 
-[**Download for Windows**](https://github.com/Matt-washere/homestand/releases/latest) · [**Android TV**](#on-a-tv-android-tv) · [How to use it](#how-to-use-it) · [FAQ](#faq)
+[**Download for Windows**](https://github.com/Matt-washere/homestand/releases/latest) · [**Android TV**](#on-a-tv-android-tv) · [What's new](https://github.com/Matt-washere/homestand/releases) · [How to use it](#how-to-use-it) · [FAQ](#faq)
 
 <img src="docs/home.jpg" alt="Homestand's home screen with a featured film and a Continue watching row">
 
@@ -31,6 +31,8 @@ Use one or both. A common setup is a playlist for live TV and add-ons for everyt
 | <img src="docs/guide.jpg" alt="TV guide grid"> **TV guide.** Watch in the corner while you browse. Works with a mouse or just the arrow keys. | <img src="docs/sports.jpg" alt="Sports page with live scores"> **Sports.** Live scores by day and league. Click a game to see which of *your* channels probably has it. |
 | <img src="docs/movies.jpg" alt="Movie posters with filters"> **Movies and TV.** Posters, with filters for genre, year and rating. | <img src="docs/show.jpg" alt="Show page with an episode list"> **Keeps your place.** Resume where you stopped, track episodes and play the next one automatically. |
 | <img src="docs/player.jpg" alt="Player with the subtitle panel open"> **A proper player.** Subtitle languages, versions, timing, size and position in one panel, playback speed, and volume up to 200%. | <img src="docs/sources.jpg" alt="A film's page with a list of sources"> **Pick your source.** With add-ons, choose from every version on offer. Homestand remembers it for next time. |
+| <img src="docs/schedule.jpg" alt="A show's release schedule, with the next episode at the top"> **Release schedule.** See when the next episodes of a show or anime come out, with a countdown to the next one. | <img src="docs/multiview.jpg" alt="Four videos playing at once"> **Multiview.** Up to four games, channels, movies or shows at once. Click one to hear it. |
+| <img src="docs/rewind.jpg" alt="A live channel, rewound"> **Rewind live TV.** Pause a channel or go back, up to 30 minutes. | <img src="docs/pip.jpg" alt="A film with a second video in a small window"> **Picture in picture.** Keep the game in a corner while you watch something else. |
 
 Also included:
 
@@ -41,7 +43,7 @@ Also included:
 - **Subtitles, audio tracks and quality** you can switch while watching. Subtitles can start on, off, or only when the sound is in another language, so anime in Japanese gets them and a dub doesn't
 - **Skip intro and Skip recap** on episodes, from chapters in the file or IntroDB's free community timings. Press `S`, or OK on a TV.
   Homestand also learns a show's theme song by its sound, the way Plex and Jellyfin do: it recognises the theme in each episode and skips exactly to its end for your copy. The first time you play a show from an add-on, it quietly fetches the start of two other episodes to learn the theme, usually in time for the one you're watching. It uses small copies that are ready to play, waits while your video is loading, and does it once for each show (**Settings → Player** turns it off). For other shows it learns as you watch, from the second or third episode on. The sound never leaves your PC or TV. If the online times are a little late for your copy, press Skip intro when the intro really starts and Homestand remembers the difference for that show.
-- **Release schedule** on every show that's still going: when the next episodes come out, with air times where they're known
+- **Release schedule** on the page of every show that's still going: the next episodes by month, with air times where they're known
 - **Mini player,** so you can keep watching while you browse
 - **Multiview:** up to four games, channels, movies or shows at once, one heard and the rest muted: see [Multiview (Windows)](#multiview-windows)
 - **A small window on top of everything** (Windows): press `Shift` + `I` or the pop-out button and Homestand shrinks to just the video, above your other apps
@@ -62,6 +64,10 @@ Also included:
 **Coming later:**
 
 - **Record live TV:** pick a game or program in the guide, and find the recording in your Library
+
+<img src="docs/downloads.jpg" alt="The Library's Downloaded section" width="720">
+
+*Downloaded movies, in the Library on Windows.*
 
 ## Download
 
@@ -86,6 +92,7 @@ Hold OK on a program that hasn't started, or on a game on the Sports page, for a
 |---|---|
 | <img src="docs/tv-guide.jpg" alt="The TV guide on a TV, with a channel playing in the corner"> **Live TV.** Pick a group, scroll the channels, and press OK for full screen. | <img src="docs/tv-movies.jpg" alt="Movies and TV on a TV, with a featured film and a row of posters"> **Movies & TV.** A featured title up top that changes by itself, and your add-ons' catalogs below. |
 | <img src="docs/tv-sources.jpg" alt="A film's page on a TV with its sources"> **Sources.** The one you used last comes first, marked "Last used". | <img src="docs/tv-setup.jpg" alt="The Set up from your phone window with a QR code"> **Set up from your phone.** No typing long links with the remote. |
+| <img src="docs/tv-schedule.jpg" alt="The release schedule on a TV"> **Release schedule.** When the next episodes come out, beside the show's page. | <img src="docs/tv-library.jpg" alt="The Library on a TV"> **Library.** What you've saved, with filters for shows and movies. |
 
 ### Install it
 
