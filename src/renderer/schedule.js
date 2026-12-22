@@ -63,6 +63,6 @@ const Schedule = (() => {
     } catch (e) { if (my === turn) main.replaceChildren(h('div.snone', null, h('b', null, 'Couldn’t get the schedule'), h('p', null, e.message))); }
   }
   // Nothing to look up for a show that's over.
-  const has = (d) => (d.eps || []).length > 0 && (!d.ended || d.eps.some((e) => e.soon));
+  const has = (d) => (d.eps || []).length > 0 && (!d.ended || d.eps.some((e) => e.soon || e.tba));
   return { open, has, close: () => box.close() };
 })();

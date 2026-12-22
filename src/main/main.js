@@ -30,6 +30,7 @@ const trakt = require('./trakt');
 const suggest = require('./suggest');
 const skips = require('./skips');
 const schedule = require('./schedule');
+const upnext = require('./upnext');
 const heard = require('./heard');
 const ahead = require('./ahead');
 const rewind = require('./rewind');
@@ -64,7 +65,8 @@ const titles = (ids) => ids.map(title).filter(Boolean);
 const viaAddons = () => store.load().vodMode === 'addons';
 const epLabel = (e) => `S${e.s} E${e.e}${e.title ? ' · ' + e.title : ''}`;
 
-// What to watch next, newest first: half-watched titles, and the next episode of shows you follow along with.
+// What to watch next: new episodes, then half-watched titles and the next episode of shows you follow along with, then the
+// shows you're caught up on that have more to come (wait), which don't count toward the limit.
 async function upNext(limit) {
   const st = store.getState();
   const newest = new Map();
@@ -73,27 +75,30 @@ async function upNext(limit) {
     if (!newest.has(id) || newest.get(id).ts < p.ts) newest.set(id, p);
   }
   const out = [];
+  let waiting = 0;
   const order = [...newest].sort((a, b) => b[1].ts - a[1].ts);
   // Finished episodes need the show's list to find the next one; ask for those together, not one by one.
   for (const [id, p] of order.slice(0, limit)) if (vod.mine(id) && p.done && p.ref.show) epsOf(id);
   for (const [id, p] of order) {
-    if (out.length >= limit) break;
+    if (out.length - waiting >= limit) break;
     const it = title(id);
     if (!it || (st.hidden[id] || 0) >= p.ts) continue;
-    const base = { id, kind: it.kind, title: it.name, logo: it.logo, year: it.year };
+    const base = { id, kind: it.kind, title: it.name, logo: it.logo, year: it.year, ts: p.ts };
     if (!p.ref.show) { if (!p.done && p.pos > 20) out.push({ ...base, ref: p.ref, sub: it.year || '', pos: p.pos, dur: p.dur }); continue; }
     if (!p.done) { out.push({ ...base, ref: p.ref, sub: p.sub, pos: p.pos > 20 ? p.pos : 0, dur: p.dur }); continue; }
-    const eps = await epsOf(id);
-    const next = eps && eps[eps.findIndex((e) => e.id === p.ref.id) + 1];
-    if (next) out.push({ ...base, ref: { kind: 'episode', id: next.id, show: id }, sub: epLabel(next), pos: 0, dur: 0 });
+    const l = vod.mine(id) ? await vod.listed(id).catch(() => null) : { eps: await epsOf(id), ended: true }; // a playlist lists only what's out
+    const n = l && l.eps && upnext.after({ ...l, id: p.ref.id, ts: p.ts });
+    if (!n || (n.wait && waiting >= 12)) continue;
+    if (n.wait) waiting++;
+    out.push({ ...base, ref: { kind: 'episode', id: n.next ? n.next.id : p.ref.id, show: id }, sub: n.next ? (n.wait ? `S${n.next.s} E${n.next.e}` : epLabel(n.next)) : '', pos: 0, dur: 0, plus: n.plus || 0, at: n.at || 0, wait: !!n.wait, due: n.due || 0 });
   }
-  return out;
+  return upnext.sort(out);
 }
 
 async function library() {
   const st = store.getState();
   const next = await upNext(40);
-  const label = new Map(next.map((n) => [n.id, n.sub]));
+  const label = new Map(next.filter((n) => !n.wait).map((n) => [n.id, n.sub]));
   const fav = titles([...st.fav.series, ...st.fav.movie]);
   vod.countEpisodes(st.fav.series);
   for (const c of fav) {
@@ -114,7 +119,7 @@ async function homeNow() {
   const begun = new Set(Object.values(st.progress).map((p) => p.ref.show || p.ref.id));
   const { next, fav } = await library();
   return {
-    cont: next.slice(0, 21), chans: catalog.byIds('live', [...new Set([...st.fav.live, ...st.recent])].slice(0, 30)),
+    cont: [...next.filter((n) => !n.wait).slice(0, 21), ...next.filter((n) => n.wait)], chans: catalog.byIds('live', [...new Set([...st.fav.live, ...st.recent])].slice(0, 30)),
     fresh: fav.filter((c) => c.fresh > 0).slice(0, 30), saved: fav.filter((c) => !(c.fresh > 0) && !begun.has(c.id)).slice(0, 30)
   };
 }
@@ -212,7 +217,7 @@ const handlers = {
   details: async ({ kind, id }) => {
     const d = await (vod.mine(id) ? vod.details(id) : info.details(kind, id));
     const pr = store.getState().progress;
-    if (d.eps) store.setEpCount(id, d.eps.filter((e) => !e.soon).length); // opening a show clears its "new episodes" badge
+    if (d.eps) store.setEpCount(id, d.eps.filter((e) => !e.soon && !e.tba).length); // opening a show clears its "new episodes" badge
     d.rate = (store.getState().rate[id] || {}).v || '';
     d.progress = Object.fromEntries([id, ...(d.eps || []).map((e) => e.id)].filter((k) => pr[k]).map((k) => [k, pr[k]]));
     return d;

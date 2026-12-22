@@ -66,7 +66,7 @@ const makeTitle = (x) => {
         const n = eps[at];
         const np = P[n.id];
         main.push(h('button.btn.primary.gogreen', { onclick: () => (can ? playEpisode(d, at, part(np) ? np.pos : 0) : askSource(at)) }, icon('play', 18),
-          `${part(np) ? 'Resume' : eps.some((q) => P[q.id]) ? 'Continue' : 'Play'} S${n.s} E${n.e}`, part(np) && h('span.left', null, left(np))));
+          `${part(np) ? 'Resume' : np?.done ? 'Watch again:' : eps.some((q) => P[q.id]) ? 'Continue' : 'Play'} S${n.s} E${n.e}`, part(np) && h('span.left', null, left(np))));
       }
       return h('div.row.acts', null, main,
         d.trailer && h('button.btn', { onclick: () => Trailer.open(id, d.name) }, icon('clap', 18), 'Trailer'),
@@ -130,7 +130,7 @@ const makeTitle = (x) => {
       prevB.disabled = season === seasons[0];
       nextB.disabled = season === seasons[seasons.length - 1];
       markB.textContent = all ? 'Mark season unwatched' : 'Mark season watched';
-      markB.onclick = () => setWatched(all ? these : these.filter((e) => !e.soon), !all);
+      markB.onclick = () => setWatched(all ? these : these.filter((e) => !e.soon && !e.tba), !all);
       const shown = epQ ? eps.filter((e) => `${e.title} e${e.e}`.toLowerCase().includes(epQ)) : these;
       const keep = list.scrollTop;
       list.replaceChildren(...(shown.length ? shown.map((e) => {
@@ -138,7 +138,7 @@ const makeTitle = (x) => {
         const p = P[e.id];
         return h('div.eprow' + (i === at ? '.cur' : ''), null, h('button.ep' + (p?.done ? '.seen' : ''), { title: e.plot || null, onclick: () => (d.addon ? askSource(i) : playEpisode(d, i, part(p) ? p.pos : 0)) },
           h('div.ethumb' + (p ? '' : '.fresh'), null, art(e.logo, String(e.e), 'eimg'), p && h('div.pbar', null, h('i', { style: `width:${Math.min(100, p.pos / p.dur * 100)}%` }))),
-          h('div.etext', null, h('b', null, `${epQ ? `S${e.s} · ` : ''}${e.e}. ${e.title || 'Episode ' + e.e}`), e.soon ? h('p', null, `Comes out ${day(e.soon)}`) : e.plot && h('p', null, e.plot))),
+          h('div.etext', null, h('b', null, `${epQ ? `S${e.s} · ` : ''}${e.e}. ${e.title || 'Episode ' + e.e}`), e.soon || e.tba ? h('p', null, e.tba ? 'No release date yet' : `Comes out ${day(e.soon)}`) : e.plot && h('p', null, e.plot))),
         h('button.tick' + (p?.done ? '.on' : ''), { title: p?.done ? 'Mark unwatched' : 'Mark watched', 'aria-label': `${p?.done ? 'Mark unwatched' : 'Mark watched'}: ${epLabel(e)}`, onclick: () => setWatched([e], !p?.done) }, icon('check', 14)));
       }) : [h('div.empty', null, 'No episodes match.')]));
       list.scrollTop = keep;
@@ -156,7 +156,7 @@ const makeTitle = (x) => {
     ].filter(Boolean));
     if (eps.length) {
       drawEps();
-      if (scroll != null) list.scrollTop = scroll; else list.querySelector('.cur')?.scrollIntoView({ block: 'center' });
+      if (scroll != null) list.scrollTop = scroll; else { const c = list.querySelector('.cur'); if (c) list.scrollTop = c.offsetTop - list.offsetTop - (list.clientHeight - c.offsetHeight) / 2; } // scrollIntoView would nudge the whole page as well
     }
     if (sourceFor && sourceFor !== id) { const i = eps.findIndex((e) => e.id === sourceFor); if (i >= 0) askSource(i); }
     refresh = (played) => details(kind, id, season, null, on >= 0 ? eps[on].id : undefined, played ? newest(P) : undefined);

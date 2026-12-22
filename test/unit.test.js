@@ -400,3 +400,21 @@ test('release schedule: dates from two lists become one', () => {
   assert.equal(merge([ep(1, 1, now + 2 * 36e5)], [ep(1, 1, now - 36e5)], now).next.length, 0);
   assert.ok(ended('Ended') && ended('Canceled') && !ended('Continuing') && !ended(''));
 });
+test('continue watching: caught-up shows wait for the next episode, and new ones come first', () => {
+  const { after, sort } = require('../src/main/upnext'); const now = Date.UTC(2026, 11, 21); const d = 864e5;
+  const ep = (n, off, x) => ({ id: 'e' + n, s: 1, e: n, at: off === null ? 0 : now + off * d, soon: off > 0 ? now + off * d : 0, tba: off === null, ...x });
+  const eps = [ep(1, -21), ep(2, -14), ep(3, -7), ep(4, 2), ep(5, 9)];
+  assert.deepEqual((({ wait, next, due }) => [wait, next.id, due])(after({ eps, id: 'e3', ts: now - d, now })), [true, 'e4', now + 2 * d]);
+  const two = after({ eps, id: 'e1', ts: now - 20 * d, now }); assert.deepEqual([two.next.id, two.plus, two.at], ['e2', 2, now - 7 * d]); // finished 1 before 2 and 3 came out
+  assert.equal(after({ eps, id: 'e1', ts: now - d, now }).plus, 0); // working through old ones: nothing is new
+  assert.equal(after({ eps: [ep(1, -9), ep(2, null)], id: 'e1', ts: now - 400 * d, now }).next.id, 'e2');
+  assert.equal(after({ eps: [ep(1, -9)], id: 'e1', ts: now - d, now }).wait, true); assert.equal(after({ eps: [ep(1, -900)], id: 'e1', ts: now - 400 * d, now }), null);
+  assert.equal(after({ eps: [ep(1, -9)], id: 'e1', ts: now - d, ended: true, now }), null); assert.equal(after({ eps, id: 'gone', ts: now, now }), null);
+  assert.equal(after({ eps: [ep(1, -9), ep(2, -3, { s: 0 })], id: 'e1', ts: now - d, ended: true, now }), null); // a finished show's specials aren't next
+  assert.deepEqual(sort([{ id: 'late', wait: true, due: now + 9 * d, ts: 1 }, { id: 'tba', wait: true, due: 0, ts: 9 }, { id: 'half', ts: now - d }, { id: 'soon', wait: true, due: now + d, ts: 1 }, { id: 'new', plus: 1, at: now - 2 * d, ts: 1 }, { id: 'old', plus: 1, at: now - 40 * d, ts: 1 }], now).map((x) => x.id), ['new', 'half', 'old', 'soon', 'late', 'tba']);
+});
+test('episodes with no date after the last one out are announced, not out', () => {
+  const l = require('../src/main/vod').episodesOf({ videos: [{ id: 'a', season: 1, episode: 1, released: '2020-01-01' }, { id: 'b', season: 1, episode: 2 }, { id: 'c', season: 1, episode: 3, released: '2020-02-01' }, { id: 'd', season: 2, episode: 1 }, { id: 'x', season: 0, episode: 1, released: '2020-03-01' }] }, 'series');
+  assert.deepEqual(l.map((e) => !!e.tba), [false, false, false, true, false]);
+  assert.ok(require('../src/main/vod').episodesOf({ videos: [{ id: 'a', season: 1, episode: 1 }, { id: 'b', season: 1, episode: 2 }] }, 'series').every((e) => !e.tba)); // a list without dates says nothing
+});

@@ -153,15 +153,20 @@ async function meta(key) {
 const order = (n) => (n === 0 ? 1e9 : n);
 function episodesOf(m, type) {
   const now = Date.now();
-  return list(m.videos).filter((v) => v && v.id).map((v, i) => {
+  const eps = list(m.videos).filter((v) => v && v.id).map((v, i) => {
     const at = Date.parse(v.released || v.firstAired || '') || 0;
     return {
       id: uid(type, v.id), s: +(v.season ?? 1), e: +(v.episode ?? v.number ?? i + 1), title: str(v.name || v.title, 200), plot: str(v.overview || v.description, 1200),
       logo: isWeb(v.thumbnail) ? v.thumbnail : '', at, soon: at > now ? at : 0, streams: list(v.streams)
     };
   }).sort((a, b) => order(a.s) - order(b.s) || a.e - b.e);
+  // No date, and listed after the last one that has one: announced, but not here yet. A list without dates says nothing.
+  const real = eps.filter((e) => e.s > 0); // specials have dates of their own
+  if (real.some((e) => e.at)) for (let n = real.length - 1; !real[n].at; n--) real[n].tba = true;
+  return eps;
 }
-async function episodes(key) { return episodesOf(await meta(key), split(key).type).filter((e) => !e.soon); }
+async function episodes(key) { return episodesOf(await meta(key), split(key).type).filter((e) => !e.soon && !e.tba); }
+async function listed(key) { const m = await meta(key); return { eps: episodesOf(m, split(key).type), ended: schedule.ended(str(m.status, 40)) }; }
 
 // What the release schedule needs to know about a show.
 async function show(key) {
@@ -400,4 +405,4 @@ function tidy() {
   for (const id of Object.keys(st.picks)) if (!keep.has(id)) delete st.picks[id];
 }
 
-module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, show, episodes, countEpisodes, counts, streamers, streams, offers, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };
+module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, show, episodes, listed, countEpisodes, counts, streamers, streams, offers, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };

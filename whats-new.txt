@@ -1,3 +1,4 @@
-Release schedule: see when the next episodes of a show or anime come out
-Esc closes only the window on top
-On Android TV: the release schedule too, and the Library filters work again
+Shows you’re caught up on stay in Continue watching, grayed out, with the day the next episode comes out
+New episodes move a show to the front, with how many came out: +1, +2
+Announced episodes with no date yet say so, and no longer look ready to play
+On Android TV: all of the above

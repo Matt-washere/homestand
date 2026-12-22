@@ -108,7 +108,7 @@ function convert(item, meta) {
     seen.forEach((v, i) => { const key = vod.uid(item.type, v); if (!here || key !== here.id) progress.push({ ref: { kind: 'episode', id: key, show: id }, pos: 1, dur: 1, ts: at - seen.length + i, done: true }); });
     if (here) progress.push({ ref: { kind: 'episode', id: here.id, show: id, s: here.s, e: here.e }, title, sub: `S${here.s} E${here.e}${here.title ? ' · ' + here.title : ''}`, pos, dur, ts: at, done: false });
   }
-  return { id, at, saved: !item.removed, progress, hide: !(+s.timeOffset > 0), eps: meta && item.type !== 'movie' ? vod.episodesOf(meta, item.type).filter((e) => !e.soon).length : 0 };
+  return { id, at, saved: !item.removed, progress, hide: !(+s.timeOffset > 0), eps: meta && item.type !== 'movie' ? vod.episodesOf(meta, item.type).filter((e) => !e.soon && !e.tba).length : 0 };
 }
 
 async function run({ library, likes, addons: withAddons }, tell) {

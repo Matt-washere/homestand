@@ -125,11 +125,15 @@ const App = (() => {
   const posterCard1 = (it) => posterCard(it);
   const tagged = (it) => posterCard(it, { tag: true });
   // Opens the title's page, where Resume is one press away, so there's an episode list to come back to.
-  const contCard = (p, redraw) => about(h('div.cont', null,
+  // Caught up, with more to come (wait): grayed out, with the day of the next episode. plus: how many came out since.
+  const dueOn = (p) => { if (!p.due) return p.sub ? `${p.sub} · No date yet` : 'No new episode yet'; const d = new Date(p.due); const far = p.due - Date.now() > 300 * 864e5; return `${p.sub} · ${d.toLocaleDateString([], { ...(far ? { year: 'numeric' } : { weekday: 'short' }), month: 'short', day: 'numeric' })}`; };
+  const contLine = (p) => (p.wait ? dueOn(p) : p.ref.show ? (p.pos ? p.sub : `Next: ${p.sub}`) : `${hms(p.dur - p.pos)} left`);
+  const contCard = (p, redraw) => about(h('div.cont' + (p.wait ? '.wait' : ''), null,
     h('button.hit', { title: p.title, onclick: () => details(p.ref.show ? 'series' : 'movie', p.ref.show || p.ref.id) }, art(p.logo, p.title, 'cimg'),
-      h('span.cplay', null, icon('play', 24)), h('div.pbar', null, h('i', { style: `width:${p.dur ? p.pos / p.dur * 100 : 0}%` })), h('div.pname', null, p.title),
-      h('div.pyear', null, p.ref.show ? (p.pos ? p.sub : `Next: ${p.sub}`) : `${hms(p.dur - p.pos)} left`)),
-    h('button.star.x', { title: 'Remove from this row. Your place is kept.', 'aria-label': `Remove ${p.title} from this row`, onclick: async () => { await call('hide', p.id); redraw(); } }, icon('close', 14))), { kind: p.kind, id: p.id, it: { name: p.title, logo: p.logo }, note: p.ref.show ? (p.pos ? p.sub : `Next: ${p.sub}`) : `${hms(p.dur - p.pos)} left` });
+      p.wait ? h('span.cdue', null, p.due ? dueOn(p).split(' · ').pop() : 'No date yet') : [h('span.cplay', null, icon('play', 24)), h('div.pbar', null, h('i', { style: `width:${p.dur ? p.pos / p.dur * 100 : 0}%` }))],
+      p.plus > 0 && h('span.badge.plus', { 'aria-label': `${p.plus} new` }, `+${p.plus}`), h('div.pname', null, p.title),
+      h('div.pyear', null, contLine(p))),
+    h('button.star.x', { title: 'Remove from this row. Your place is kept.', 'aria-label': `Remove ${p.title} from this row`, onclick: async () => { await call('hide', p.id); redraw(); } }, icon('close', 14))), { kind: p.kind, id: p.id, it: { name: p.title, logo: p.logo }, note: contLine(p) });
 
   // Channels opened from a game or the Sports page count as watching sports, for Home's benefit.
   function playLive(c, cat, docked) {
@@ -141,12 +145,12 @@ const App = (() => {
   const epLabel = (e) => `S${e.s} E${e.e}${e.title ? ' · ' + e.title : ''}`;
   function episode(show, i, pick) {
     const e = show.eps[i];
-    return e && !e.soon && {
+    return e && !e.soon && (pick || !e.tba) && {
       ref: { kind: 'episode', id: e.id, show: show.id, s: e.s, e: e.e, pick, runtime: show.runtime },
       meta: { title: show.name, sub: epLabel(e), logo: show.logo, still: e.logo, art: show.titleArt, next: () => episode(show, i + 1) }
     };
   }
-  const playEpisode = (show, i, at, pick) => { const x = episode(show, i, pick); if (x) Player.play(x.ref, x.meta, at); else toast(`This episode comes out ${new Date(show.eps[i].soon).toLocaleDateString([], { dateStyle: 'medium' })}.`); };
+  const playEpisode = (show, i, at, pick) => { const x = episode(show, i, pick); if (x) Player.play(x.ref, x.meta, at); else if (show.eps[i].tba) toast('This episode doesn’t have a release date yet.'); else toast(`This episode comes out ${new Date(show.eps[i].soon).toLocaleDateString([], { dateStyle: 'medium' })}.`); };
 
   // ---- search box, on every page ----
   let lastSearch = '';
@@ -173,7 +177,7 @@ const App = (() => {
     const seen = d.eps.map((e, i) => [d.progress[e.id]?.ts || 0, i]).filter((x) => x[0]).sort((a, b) => b[0] - a[0])[0];
     if (!seen) return 0;
     const next = d.eps[seen[1] + 1];
-    return d.progress[d.eps[seen[1]].id].done && next && !next.soon ? seen[1] + 1 : seen[1];
+    return d.progress[d.eps[seen[1]].id].done && next && !next.soon && !next.tba ? seen[1] + 1 : seen[1];
   }
   const peeked = new Map();
   const peek = (it) => { if (!peeked.has(it.id)) peeked.set(it.id, api.call('peek', { kind: it.kind, id: it.id }).catch(() => { peeked.delete(it.id); return it; })); return peeked.get(it.id); };

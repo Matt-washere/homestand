@@ -1,0 +1,30 @@
+'use strict';
+// "Continue watching" for a show whose last watched episode is finished: the next one if it's out, how many came out
+// since, or, when they're all caught up, when the next one comes.
+const DAY = 864e5;
+
+// eps: the show's whole list, { id, s, e, title, at, soon, tba }. id: the episode just finished, and ts: when.
+function after({ eps, id, ts, ended, now = Date.now() }) {
+  const i = eps.findIndex((e) => e.id === id);
+  if (i < 0) return null; // gone from the list, so there's no telling what follows
+  const rest = eps.slice(i + 1).filter((e) => e.s > 0 || eps[i].s === 0); // specials are listed last, and aren't what comes next
+  const out = rest.filter((e) => !e.soon && !e.tba);
+  if (out.length) {
+    // New only if they had caught up: the next one wasn't out yet when they finished this one.
+    const plus = out[0].at > ts ? out.length : 0;
+    return { next: out[0], plus, at: plus ? Math.max(...out.map((e) => e.at)) : 0 };
+  }
+  const coming = rest.filter((e) => e.soon).sort((a, b) => a.soon - b.soon)[0];
+  if (coming) return { wait: true, next: coming, due: coming.soon };
+  const tba = rest.find((e) => e.tba);
+  // Nothing listed yet, but the show goes on: keep it for a while, not for years.
+  if (tba || (!ended && now - ts < 90 * DAY)) return { wait: true, next: tba || null, due: 0 };
+  return null;
+}
+
+// New episodes come first for two weeks, then the rest by when they were watched, then those with nothing to watch yet, soonest first.
+function sort(list, now = Date.now()) {
+  const rank = (x) => (x.wait ? 0 : x.plus && now - x.at < 14 * DAY ? 2 : 1);
+  return list.sort((a, b) => rank(b) - rank(a) || (a.wait ? (a.due || Infinity) - (b.due || Infinity) || b.ts - a.ts : Math.max(b.ts, b.at || 0) - Math.max(a.ts, a.at || 0)));
+}
+module.exports = { after, sort };

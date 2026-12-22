@@ -844,3 +844,10 @@ kbd { min-width: 34px; padding: 7px 11px; border-radius: 8px; background: #fffff
 .snone { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 26px 20px 20px; text-align: center; color: var(--dim); }
 .snone b { font-size: 17px; color: var(--text); }
 .snone p { margin: 0; }
+
+/* Continue watching: caught up, and new since */
+.cont.wait .cimg { filter: grayscale(1) brightness(.5); transition: filter .2s; }
+.cont.wait:hover .cimg, .cont.wait:focus-within .cimg { filter: grayscale(.4) brightness(.75); }
+.cont.wait .pname { color: var(--dim); }
+.cdue { position: absolute; left: 12px; bottom: auto; top: calc(226px * 1.5 - 44px); padding: 5px 11px; border-radius: 99px; background: #0b0c16d9; font-size: 13px; font-weight: 600; }
+.badge.plus { top: 10px; left: 10px; min-width: 38px; padding: 4px 11px; border-radius: 99px; background: #1c9d56; font-size: 15px; text-align: center; }
