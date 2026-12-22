@@ -66,6 +66,10 @@ Also included:
 
 - **Record live TV:** pick a game or program in the guide, and find the recording in your Library
 
+<img src="docs/continue.jpg" alt="The Continue watching row, with two new episodes of one show and another grayed out until its next one" width="720">
+
+*Continue watching: two new episodes of one show, and another waiting for its next one.*
+
 <img src="docs/downloads.jpg" alt="The Library's Downloaded section" width="720">
 
 *Downloaded movies, in the Library on Windows.*
