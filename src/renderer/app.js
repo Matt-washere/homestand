@@ -1144,7 +1144,7 @@ const App = (() => {
     if (Trailer.info().open && (e.key === 'Escape' || (e.key !== 'Enter' && e.key !== 'Tab' && e.target.tagName !== 'INPUT'))) { if (Trailer.press(e.key)) e.preventDefault(); return; }
     if (Player.key(e)) { e.preventDefault(); return; }
     if (e.key === 'F11') { e.preventDefault(); api.call('fullscreen'); }
-    if (e.key === 'Escape') Title.close();
+    if (e.key === 'Escape' && !document.querySelector('dialog[open]')) Title.close(); // Esc closes the window on top first
   });
   const had = () => (S.counts.live || 0) + (S.counts.movie || 0) + (S.counts.series || 0);
   const changed = debounce(() => { if (!Player.isFull() && !document.querySelector('.details')) refreshPage?.(); }, 250);

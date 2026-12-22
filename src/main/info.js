@@ -14,14 +14,18 @@ const clean = (n) => n.replace(/^[A-Z0-9+]{2,6}\s*[|:\-–]\s+/, '').replace(/[[
 const norm = (s) => s.toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
 
 async function lookup(kind, name, year, imdb) {
-  if (imdb) return fetchMeta(kind, imdb); // the playlist told us exactly which title it is
+  const id = await identify(kind, name, year, imdb);
+  return id ? fetchMeta(kind, id) : null;
+}
+async function identify(kind, name, year, imdb) {
+  if (imdb) return imdb; // the playlist told us exactly which title it is
   const title = clean(name);
   const { metas = [] } = await getJson(`https://v3-cinemeta.strem.io/catalog/${kind}/top/search=${encodeURIComponent(title)}.json`);
   const same = metas.filter((m) => norm(m.name) === norm(title));
   const yr = (m) => parseInt(m.releaseInfo || m.year, 10);
   // An exact title is required; a wrong description is worse than none.
   const hit = year ? same.find((m) => Math.abs(yr(m) - +year) <= 1) : same[0];
-  return hit ? fetchMeta(kind, hit.id) : null;
+  return hit ? hit.id : '';
 }
 
 async function fetchMeta(kind, id) {
@@ -63,4 +67,15 @@ function merge(a, b) {
   } else if (b.eps) r.eps = a.eps || b.eps;
   return r;
 }
-module.exports = { details, clean };
+// What the release schedule needs to know about a playlist show, which lists only what's already out.
+async function show(id) {
+  const it = catalog.get(id);
+  if (!it) throw new Error('That title is no longer in your playlist.');
+  if (!store.load().fetchInfo) throw new Error('Turn on "Look up posters, genres and descriptions" in Settings to see release dates for playlist shows.');
+  const imdb = await identify('series', it.name, it.year, it.imdb);
+  const { meta: m } = imdb ? await getJson(`https://v3-cinemeta.strem.io/meta/series/${imdb}.json`) : {};
+  if (!m) throw new Error("There's no release information for this show.");
+  const eps = (m.videos || []).map((v) => ({ s: +(v.season ?? 1), e: +(v.episode ?? v.number ?? 0), title: v.name || v.title || '', at: Date.parse(v.released || v.firstAired || '') || 0 }));
+  return { key: id, name: m.name, imdb, anime: (m.genres || m.genre || []).includes('Animation') && /japan/i.test(m.country || ''), status: m.status || '', eps };
+}
+module.exports = { details, show, clean };

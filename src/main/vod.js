@@ -4,6 +4,7 @@
 const addons = require('./addons');
 const store = require('./store');
 const hls = require('./hls');
+const schedule = require('./schedule');
 const { DEFAULT_UA } = require('./playlist');
 const { list, str, isWeb } = addons;
 
@@ -162,6 +163,14 @@ function episodesOf(m, type) {
 }
 async function episodes(key) { return episodesOf(await meta(key), split(key).type).filter((e) => !e.soon); }
 
+// What the release schedule needs to know about a show.
+async function show(key) {
+  const { type, id } = split(key);
+  const m = await meta(key);
+  const imdb = [id, m.imdb_id, m.imdbId].find((x) => /^tt\d+$/.test(x || '')) || '';
+  return { key, name: str(m.name, 200), imdb, anime: isAnime({ ...m, id }, type), status: str(m.status, 40), eps: episodesOf(m, type) };
+}
+
 const trailers = new Map();
 const trailerIds = (key) => trailers.get(key) || [];
 const minutes = (r) => { const h = /(\d+)\s*h/i.exec(r || ''); const m = /(\d+)\s*(?:m|$)/i.exec(r || ''); return (h ? h[1] * 60 : 0) + (m ? +m[1] : 0); };
@@ -176,7 +185,7 @@ async function details(key) {
   return {
     ...c, addon: true, picked: !!pick, trailer: clips.length > 0, plot: str(m.description, 3000), genre: c.genres.join(', '), cast: namesOf(m.cast).slice(0, 5).join(', '), director: namesOf(m.director).join(', '),
     runtime: minutes(m.runtime), back: isWeb(m.background) ? m.background : '', titleArt: isWeb(m.logo) ? m.logo : '',
-    ...(c.kind === 'series' ? { eps: episodesOf(m, type).map(({ streams, ...e }) => e) } : {})
+    ...(c.kind === 'series' ? { ended: schedule.ended(str(m.status, 40)), eps: episodesOf(m, type).map(({ streams, ...e }) => e) } : {})
   };
 }
 
@@ -391,4 +400,4 @@ function tidy() {
   for (const id of Object.keys(st.picks)) if (!keep.has(id)) delete st.picks[id];
 }
 
-module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, episodes, countEpisodes, counts, streamers, streams, offers, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };
+module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, show, episodes, countEpisodes, counts, streamers, streams, offers, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailerIds };

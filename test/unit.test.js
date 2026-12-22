@@ -387,3 +387,16 @@ test('subtitles come on by themselves only when asked to', () => {
   assert.equal(wantSubs({ audio: au('') }, s, -1), false); assert.equal(wantSubs({ audio: au('und'), anime: true }, s, -1), true); assert.equal(wantSubs({ audio: au(''), anime: true, dub: true }, s, -1), false);
   assert.equal(wantSubs({ audio: au('eng') }, { ...s, subWhen: '' }, -1), true); assert.equal(wantSubs({ audio: au('jpn') }, { ...s, subWhen: 'off' }, -1), false);
 });
+test('release schedule: dates from two lists become one', () => {
+  const { merge, ended } = require('../src/main/schedule'); const now = Date.UTC(2026, 11, 21); const d = 864e5; const ep = (s, e, at, title = '', more) => ({ s, e, at, title, ...more });
+  const own = [ep(0, 1, 0, 'Old special'), ep(1, 1, now - 9 * d), ep(1, 2, now - 2 * d), ep(1, 3, now + 5 * d, 'Real name'), ep(1, 4, 0, 'Episode 4'), ep(2, 1, 0, 'TBA')];
+  const r = merge(own, [ep(1, 2, now + d, 'late'), ep(1, 3, now + 5 * d - 3 * 36e5, 'TBA', { timed: true }), ep(1, 4, now + 12 * d, 'Four'), ep(1, 5, now + 19 * d)], now);
+  assert.deepEqual(r.next.map((e) => [e.s, e.e, e.title]), [[1, 3, 'Real name'], [1, 4, 'Four'], [1, 5, '']]); assert.equal(r.next[0].timed, true); assert.equal(r.next[0].at, now + 5 * d - 3 * 36e5);
+  assert.deepEqual(r.later.map((e) => [e.s, e.e, e.title]), [[2, 1, '']]); assert.equal(r.last.e, 2);
+  // Numbered by year elsewhere: the same day isn't listed twice, and a new day has no made-up season.
+  const y = merge([ep(23, 1, now - d), ep(23, 2, now + 6 * d)], [ep(2026, 9, now + 6 * d + 36e5, 'Episode 1181'), ep(2027, 1, now + 13 * d, 'Episode 1182')], now).next;
+  assert.deepEqual(y.map((e) => [e.s, e.e, e.title]), [[23, 2, ''], [0, 0, 'Episode 1182']]);
+  // Shown an hour ago according to the exact list: not upcoming, whatever the rough date says.
+  assert.equal(merge([ep(1, 1, now + 2 * 36e5)], [ep(1, 1, now - 36e5)], now).next.length, 0);
+  assert.ok(ended('Ended') && ended('Canceled') && !ended('Continuing') && !ended(''));
+});

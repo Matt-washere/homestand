@@ -29,6 +29,7 @@ const backup = require('./backup');
 const trakt = require('./trakt');
 const suggest = require('./suggest');
 const skips = require('./skips');
+const schedule = require('./schedule');
 const heard = require('./heard');
 const ahead = require('./ahead');
 const rewind = require('./rewind');
@@ -216,6 +217,7 @@ const handlers = {
     d.progress = Object.fromEntries([id, ...(d.eps || []).map((e) => e.id)].filter((k) => pr[k]).map((k) => [k, pr[k]]));
     return d;
   },
+  schedule: async ({ id }) => schedule.find(await (vod.mine(id) ? vod.show(id) : info.show(id))),
   home,
   // Artwork and blurb for the banner. Unlike opening a title, this doesn't count as having seen it.
   peek: async ({ kind, id }) => { const { eps, ...d } = await (vod.mine(id) ? vod.details(id) : info.details(kind, id)); return d; },

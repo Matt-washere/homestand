@@ -1,4 +1,3 @@
-Pause and rewind live TV, up to 30 minutes back
-Homestand can now update itself
-Subtitles can start off, or come on only when the sound is in another language
-On Android TV: learns intros by their sound, updates itself, and fixes 1.6.1 not starting
+Release schedule: see when the next episodes of a show or anime come out
+Esc closes only the window on top
+On Android TV: the release schedule too, and the Library filters work again

@@ -70,6 +70,7 @@ const makeTitle = (x) => {
       }
       return h('div.row.acts', null, main,
         d.trailer && h('button.btn', { onclick: () => Trailer.open(id, d.name) }, icon('clap', 18), 'Trailer'),
+        kind === 'series' && Schedule.has(d) && h('button.btn', { onclick: () => Schedule.open({ ...d, id }) }, icon('calendar', 18), 'Release schedule'),
         h('div.actg', null,
           toggle('lib', d.fav ? 'Remove from Library' : 'Add to Library', d.fav, async () => { d.fav = await call('fav', { kind, id }); paint(); toast(d.fav ? 'Added to your Library' : 'Removed from your Library'); }, true),
           key && !e?.soon && toggle('eye', p?.done ? 'Mark unwatched' : 'Mark watched', p?.done, () => setWatched([e], !p?.done), true)),
@@ -159,7 +160,7 @@ const makeTitle = (x) => {
     }
     if (sourceFor && sourceFor !== id) { const i = eps.findIndex((e) => e.id === sourceFor); if (i >= 0) askSource(i); }
     refresh = (played) => details(kind, id, season, null, on >= 0 ? eps[on].id : undefined, played ? newest(P) : undefined);
-    x.onLeave(() => { refresh = null; view.classList.remove('under'); });
+    x.onLeave(() => { Schedule.close(); refresh = null; view.classList.remove('under'); });
   }
   const closeIt = () => { const b = document.querySelector('.details .backb'); if (b) b.click(); return !!b; };
   return { details, close: closeIt, refresh: (played) => { if (!refresh || !document.querySelector('.details')) return false; refresh(played); return true; } };
