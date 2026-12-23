@@ -2,7 +2,7 @@
 // The page for one movie or show: artwork, what it's about, what to do with it, and a side panel with
 // episodes or sources. x is the set of shared page helpers handed over by app.js.
 const makeTitle = (x) => {
-  const { view, call, go, Addons } = x;
+  const { view, call, go, Addons, More } = x;
   const { playMovie, playEpisode, episode, epLabel, upTo } = x;
   let refresh = null;
   const day = (t) => new Date(t).toLocaleDateString([], { dateStyle: 'medium' });
@@ -16,7 +16,8 @@ const makeTitle = (x) => {
   // since: back from the player. If something newer was watched, show the episode list at that episode instead.
   async function details(kind, id, seasonWas, scroll, sourceFor, since) {
     const back = x.page();
-    const close = () => { box.remove(); view.classList.remove('under'); refresh = null; if (['mylist', 'home', 'vod'].includes(x.page())) x.refreshPage(); };
+    const close = () => { box.remove(); view.classList.remove('under'); refresh = null; if (More.returned()) return; if (['mylist', 'home', 'vod'].includes(x.page())) x.refreshPage(); };
+    More.behind();
     document.querySelector('.details')?.remove();
     const box = h('div.details', null, h('button.btn.backb', { onclick: close }, icon('left', 16), 'Back'), h('div.spin.inline'));
     view.append(box);
@@ -42,10 +43,12 @@ const makeTitle = (x) => {
     const setWatched = async (some, want) => {
       const items = kind === 'movie' ? [{ ref: { kind: 'movie', id }, title: d.name, sub: d.year || '', logo: d.logo || '' }]
         : some.map((e) => ({ ref: { kind: 'episode', id: e.id, show: id }, title: d.name, sub: epLabel(e), logo: d.logo || '' }));
-      await call('watched', { on: want, items });
+      const { moved } = await call('watched', { on: want, items });
+      if (moved) d.fav = false;
       items.forEach((it, i) => { if (want) P[it.ref.id] = { done: true, pos: 1, dur: 1, ts: Date.now() + i }; else delete P[it.ref.id]; });
       if (eps.length) { at = upTo(d); drawEps(); }
       paint();
+      if (moved) toast('Finished. Moved to Watched in your Library');
     };
     const rate = (v) => async () => {
       d.rate = d.rate === v ? '' : v;
@@ -85,13 +88,12 @@ const makeTitle = (x) => {
       const im = h('img.tart', { src: d.titleArt, alt: d.name, draggable: false });
       im.onload = () => head.replaceChildren(im);
     }
-    const genreCats = await (d.addon ? api.call('vod:catalogs').then((l) => (Addons.on() ? l.filter((c) => c.browse && c.type === kind).flatMap((c) => c.genres) : []))
-      : Addons.on() ? Promise.resolve([]) : api.call('facets', kind).then((f) => f.genres.map((n) => n.name))).catch(() => []);
+    const known = await More.genres().catch(() => ({}));
     if (!box.isConnected) return;
-    const known = new Set(genreCats);
     const split = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
     const genres = d.genres?.length ? d.genres : split(d.genre);
-    const pills = (label, names, click) => names.length > 0 && h('div.pills', null, h('h4', null, label), names.map((n) => (click?.(n) ? h('button.pill', { title: `More ${n}`, onclick: click(n) }, n) : h('span.pill', null, n))));
+    const pills = (label, names, click) => names.length > 0 && h('div.pills', null, h('h4', null, label), names.map((n) => (click?.(n) ? h('button.pill', { title: `More with ${n}`, onclick: click(n) }, n) : h('span.pill', null, n))));
+    const who = (n) => More.people(d) && (() => More.person({ kind, id }, n));
     const text = h('div.dtext');
     const paint = () => {
       const e = on >= 0 ? eps[on] : null;
@@ -104,7 +106,7 @@ const makeTitle = (x) => {
         e && h('h2.etitle', null, e.title || `Episode ${e.e}`),
         h('p.facts', null, facts.filter(Boolean).map((f) => h('span', null, f))),
         (e ? e.plot : d.plot) && h('p.plot', null, e ? e.plot : d.plot),
-        ...(e ? [] : [pills('Genres', genres, (n) => known.has(n) && (() => go('vod', { kind, genre: n }))), pills('Cast', split(d.cast)), pills('Director', split(d.director))]),
+        ...(e ? [] : [pills('Genres', genres, (n) => known[n] && (() => More.genre({ kind, id }, n, known[n]))), pills('Cast', split(d.cast), who), pills('Director', split(d.director), who)]),
         actions(e || (kind === 'movie' ? undefined : null))
       ].filter(Boolean));
     };
@@ -120,7 +122,7 @@ const makeTitle = (x) => {
       const p = P[e.id];
       side.replaceChildren(...Addons.sources(episode(d, i).ref, epLabel(e), (n) => playEpisode(d, i, part(p) ? p.pos : 0, n), () => { on = -1; paint(); showEps(); drawEps(); }, { anime: d.anime }));
     };
-    const pickSeason = h('select', { 'aria-label': 'Season', onchange: (e) => { season = +e.target.value; drawEps(); } }, seasons.map((n) => h('option', { value: String(n), selected: n === season }, n ? `Season ${n}` : 'Specials')));
+    const pickSeason = h('select', { 'aria-label': 'Season', onchange: (e) => { season = +e.target.value; drawEps(); } }, seasons.map((n) => h('option', { value: String(n), selected: n === season }, n ? [`Season ${n}`, seasonYear(eps, n)].filter(Boolean).join(' · ') : 'Specials')));
     const step = (n) => { const s = seasons[seasons.indexOf(season) + n]; if (s !== undefined) { season = s; pickSeason.value = String(s); drawEps(); } };
     const prevB = h('button.arrow', { 'aria-label': 'Previous season', onclick: () => step(-1) }, icon('left', 16));
     const nextB = h('button.arrow', { 'aria-label': 'Next season', onclick: () => step(1) }, icon('right', 16));

@@ -85,7 +85,7 @@
     M.picking = false;
     banner.hidden = true;
     if (Player.active()) Player.stop();
-    document.querySelector('.details')?.remove();
+    for (const e of document.querySelectorAll('.details, .more')) e.remove();
   }
   function picked(ref, meta, start) {
     const slot = { ref, meta: { title: meta.title || '', sub: meta.sub || '', logo: meta.logo || '' }, start: start || 0 };

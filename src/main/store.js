@@ -12,6 +12,7 @@ const DEFAULTS = {
   fetchInfo: true,       // look up descriptions/artwork when the playlist has none
   surround: false,       // keep 5.1 instead of mixing to stereo
   autoNext: true,
+  moveSeen: true,        // a finished movie or show leaves the starred ones for Watched (seen.js)
   hdr: false,            // send real HDR to a monitor that's in HDR mode
   subLang: '',
   subLang2: '',          // used when the first language isn't available
@@ -88,7 +89,7 @@ function save(patch) {
 }
 
 function getState() {
-  if (!state) state = { fav: { live: [], movie: [], series: [] }, progress: {}, recent: [], hidden: {}, epCount: {}, titles: {}, picks: {}, use: {}, rate: {}, ...(readJson(file('state.json')) || {}) };
+  if (!state) state = { fav: { live: [], movie: [], series: [] }, progress: {}, recent: [], hidden: {}, epCount: {}, titles: {}, picks: {}, use: {}, rate: {}, seen: {}, kept: {}, looked: {}, back: {}, ...(readJson(file('state.json')) || {}) };
   return state;
 }
 function saveState(now) {
@@ -100,7 +101,7 @@ function saveState(now) {
 function toggleFav(kind, id) {
   const list = getState().fav[kind];
   const i = list.indexOf(id);
-  if (i >= 0) list.splice(i, 1); else list.unshift(id);
+  if (i >= 0) list.splice(i, 1); else { list.unshift(id); if (kind !== 'live') getState().kept[id] = Date.now(); } // starred by hand: stays until it's watched again
   saveState();
   return i < 0;
 }

@@ -48,7 +48,7 @@
     if (!picking) return;
     picking = false;
     banner.hidden = true;
-    document.querySelector('.details')?.remove();
+    for (const e of document.querySelectorAll('.details, .more')) e.remove();
     if (back && Player.active()) { full(); if (wasFs) api.call('fullscreen', true); }
     wasFs = false;
   }

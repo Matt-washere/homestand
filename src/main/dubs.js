@@ -7,11 +7,19 @@ async function name(id) {
   try {
     const r = await fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`, { signal: AbortSignal.timeout(2000) });
     const j = r.ok ? await r.json() : {}; // refused: it's private, gone, or can't be shown elsewhere
-    const n = { title: String(j.title || ''), by: String(j.author_name || '') };
+    const n = { title: String(j.title || ''), by: String(j.author_name || ''), zoom: cover(j.width, j.height) };
     names.set(id, n);
     return n;
-  } catch { return { title: '', by: '' }; } // offline or slow; ask again next time
+  } catch { return { title: '', by: '', zoom: 1 }; } // offline or slow; ask again next time
 }
+// How much to enlarge a trailer that isn't widescreen so it covers a widescreen space, without YouTube's black
+// strips. One that's much narrower or wider than that is left whole.
+function cover(w, h) {
+  const r = (w / h) / (16 / 9);
+  const z = r > 1 ? r : 1 / r;
+  return z > 1.03 && z < 1.45 ? Math.round(z * 100) / 100 : 1;
+}
+const zooms = async (ids) => Object.fromEntries(await Promise.all(ids.map(async (id) => [id, (await name(id)).zoom])));
 // Higher is more likely to be in English.
 function score({ title, by }) {
   if (/\bsub(s|bed|titled|titles)?\b/i.test(title)) return -1;
@@ -26,4 +34,4 @@ async function first(ids) {
   const n = await Promise.all(ids.map(name));
   return ids.map((id, i) => ({ id, i, s: score(n[i]) })).sort((a, b) => b.s - a.s || a.i - b.i).map((x) => x.id);
 }
-module.exports = { first, score };
+module.exports = { first, score, cover, zooms };

@@ -93,4 +93,18 @@ async function show(id) {
   const eps = (m.videos || []).map((v) => ({ s: +(v.season ?? 1), e: +(v.episode ?? v.number ?? 0), title: v.name || v.title || '', at: Date.parse(v.released || v.firstAired || '') || 0 }));
   return { key: id, name: m.name, imdb, anime: (m.genres || m.genre || []).includes('Animation') && /japan/i.test(m.country || ''), status: m.status || '', eps };
 }
-module.exports = { details, show, clean, clips, trailers };
+// The playlist's own copies of these titles ({ imdb, kind, name, year }), in the same order.
+function inPlaylist(l) {
+  const out = [];
+  for (const kind of ['movie', 'series']) {
+    const want = new Map();
+    l.forEach((r, at) => { if (r.kind === kind) { want.set(r.imdb, { r, at }); const k = norm(r.name); if (k) want.set(k, [...(want.get(k) || []), { r, at }]); } });
+    for (const it of catalog.all(kind)) {
+      const y = +it.year || it.yr || 0;
+      const hit = it.imdb ? want.get(it.imdb) : (want.get(norm(clean(it.name))) || []).find(({ r }) => y && r.year && Math.abs(y - r.year) <= 1);
+      if (hit) out.push({ at: hit.at, c: { ...catalog.card(it, kind), kind } });
+    }
+  }
+  return out.sort((a, b) => a.at - b.at).map((x) => x.c);
+}
+module.exports = { details, show, clean, clips, trailers, inPlaylist };

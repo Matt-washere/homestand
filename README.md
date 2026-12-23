@@ -44,6 +44,8 @@ Also included:
 - **Skip intro and Skip recap** on episodes, from chapters in the file or IntroDB's free community timings. Press `S`, or OK on a TV.
   Homestand also learns a show's theme song by its sound, the way Plex and Jellyfin do: it recognises the theme in each episode and skips exactly to its end for your copy. The first time you play a show from an add-on, it quietly fetches the start of two other episodes to learn the theme, usually in time for the one you're watching. It uses small copies that are ready to play, waits while your video is loading, and does it once for each show (**Settings → Player** turns it off). For other shows it learns as you watch, from the second or third episode on. The sound never leaves your PC or TV. If the online times are a little late for your copy, press Skip intro when the intro really starts and Homestand remembers the difference for that show.
 - **Continue watching** keeps the shows you're caught up on, grayed out until the next episode. When one comes out, the show moves to the front with a +1
+- **Upcoming shows:** new seasons, and episodes more than a week away, wait in a row of their own so Continue watching stays short
+- **More like it:** press a genre, an actor or a director on a title's page to see the other movies and shows
 - **Release schedule** on the page of every show that's still going: the next episodes by month, with air times where they're known
 - **Trailers while you browse,** if you want them: rest on a featured title, or open a movie or show, and its trailer starts behind it. **Focus trailer** hides everything else, and Mute or Unmute is beside it. For anime, a dubbed trailer comes first when there is one. Off to begin with; **Settings → Player** turns it on, muted or with sound, and sets the volume
 - **Mini player,** so you can keep watching while you browse
@@ -56,7 +58,7 @@ Also included:
 - **Two at once** (Windows): press `I` or the picture-in-picture button while watching, then pick a channel, game, movie or episode. It plays in a small window you can drag, resize from any corner, hear instead, or swap with the big picture. It's a second connection to your provider, like a Multiview picture.
 - **A sidebar you can rearrange**
 - **A home page that adapts:** it leads with what you watch most and drops what you never use
-- **A Library** for titles you save, like or love, with the episode you're on
+- **A Library** for titles you save, like or love, with the episode you're on. Finished ones move to **Watched** by themselves, and a show comes back the day before a new season starts
 - **Backups:** your Library, history and settings in one file, by hand or saved automatically each day
 - **Search that finds things early:** popular titles show up as you type ("fan" finds *Fantastic Four*), with your recent searches when the box is empty
 - **English audio by default** when a file has several sound tracks
@@ -70,6 +72,10 @@ Also included:
 <img src="docs/continue.jpg" alt="The Continue watching row, with two new episodes of one show and another grayed out until its next one" width="720">
 
 *Continue watching: two new episodes of one show, and another waiting for its next one.*
+
+<img src="docs/watched.jpg" alt="The Library's Watched section, with finished films" width="720">
+
+*Finished titles move to Watched in the Library.*
 
 <img src="docs/downloads.jpg" alt="The Library's Downloaded section" width="720">
 
@@ -240,7 +246,8 @@ Homestand connects to:
 - **Your provider,** for your playlist, guide and streams
 - **ESPN,** for scores
 - **Cinemeta, Metahub and IMDb,** for posters, descriptions, genres and ratings. Cinemeta and Metahub are sent the title or IMDb number. You can turn this off in Settings.
-- **IMDb's title suggestions,** for search: what you type is sent when the popular titles don't already match it.
+- **IMDb's title suggestions,** for search: what you type is sent when the popular titles don't already match it. Also when you press an actor's or director's name, to find who that is.
+- **Wikidata,** only when you press an actor's or director's name, for their other movies and shows. It's sent that person's IMDb number.
 - **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got.
 - **YouTube,** when you press Trailer, or while you browse if you turn on **Play trailers while browsing**. Trailers play in YouTube's own embedded player. For anime it's also asked for the trailers' titles, to find a dubbed one; you can turn that off in Settings.
 - **IntroDB,** for where an episode's intro, recap and credits are. It's sent the show's IMDb number, season and episode. You can turn this off in Settings.

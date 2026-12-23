@@ -83,6 +83,7 @@ const makeSettings = (x) => {
       card('Watching', choose('autoTrailer', 'Play trailers while browsing', 'Rest on a featured title or open a movie or show, and its trailer starts behind it after about 5 seconds. Trailers come from YouTube and use more data.', [['', 'Off'], ['muted', 'Muted'], ['sound', 'With sound']]),
         toggle('trailerDub', 'Dubbed trailers for anime', 'Plays an English dubbed trailer when a show or movie has one. Otherwise you get the usual one, often in Japanese with subtitles.'),
         percent('trailerVol', 'Trailer volume', 'For trailers that start by themselves with sound.'),
+        toggle('moveSeen', 'Move finished titles to Watched', 'A movie or show you’ve finished loses its star and goes under Watched in your Library. Shows go once you’ve seen the latest season, and come back the day before a new one starts.'),
         toggle('autoNext', 'Play the next episode automatically', 'When an episode ends, start the one after it.'),
         !TV && toggle('liveRewind', 'Pause and rewind live TV', 'Keeps up to the last 30 minutes of the channel you’re watching on this PC, so you can pause it or go back. HD takes 1 to 2 GB, and 4K about 6. It’s deleted when you change the channel or stop. Starts with the next channel you open.'),
         toggle('introListen', 'Recognize intros by their sound', 'Listens to the start of each episode and learns a show’s theme song, then shows Skip intro at the right moment for your copy, from the second or third episode on. Nothing is sent anywhere.'),

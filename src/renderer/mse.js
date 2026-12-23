@@ -84,12 +84,21 @@ class StreamPlayer {
   load(src, opts = {}) {
     this.hop = false;
     Object.assign(this, { src, tc: false, retries: 0, audio: opts.audio ?? -1, sub: opts.sub ?? -1, quality: opts.quality ?? -1, sdr: opts.sdr ?? true, back: opts.tile ? 30 : src.live ? 90 : 900, front: src.live ? 60 : opts.tile ? 45 : 120, wantPlay: true, cushion: CUSHION.start });
-    this.textSub = src.subs?.some((x) => x.index === this.sub && x.type === 'text') ? this.sub : -1;
+    // ready: text subtitles to fetch along with the picture though they're off, so turning them on is instant.
+    this.standby = opts.ready ?? -1;
+    this.textSub = this.carried(this.sub, -1);
     this.kept = null; // { from, to, at }: how far back a live channel goes, and when that was known
     this.run(opts.start || 0);
   }
+  // The text subtitles that come with the picture, shown or not. Picture-based ones are drawn into it instead.
+  carried(sub, was) {
+    if (sub < 0) return was >= 0 ? was : this.standby;
+    return this.src?.subs?.some((x) => x.index === sub && x.type === 'text') ? sub : -1;
+  }
+  wire() { return this.sub >= 0 ? this.sub : this.textSub; } // what ffmpeg is asked for
   stop() {
     this.gen++;
+    this.textSub = this.standby = -1;
     this.remote = null;
     this.src = null;
     this.target = null;
@@ -179,16 +188,15 @@ class StreamPlayer {
     if (this.src?.fill) this.behind = true;
   }
   setTracks({ audio = this.audio, sub = this.sub, quality = this.quality, sdr = this.sdr }) {
-    if (this.remote) { Object.assign(this, { audio, sub, quality, sdr }); this.textSub = -1; this.remote.changed(); return; }
+    if (this.remote) { this.textSub = this.carried(sub, this.textSub); Object.assign(this, { audio, sub, quality, sdr }); this.remote.changed(); return; }
     // Text subtitles keep arriving alongside the picture, so turning them off, or back on to the same ones,
     // only hides or shows them. Picture-based ones are drawn into the video, and do need a fresh start.
-    const text = (i) => i >= 0 && !!this.src?.subs?.some((x) => x.index === i && x.type === 'text');
-    if (audio === this.audio && quality === this.quality && sdr === this.sdr && sub !== this.sub && (sub < 0 ? text(this.sub) : sub === this.textSub)) {
+    if (audio === this.audio && quality === this.quality && sdr === this.sdr && sub !== this.sub && (sub < 0 ? this.sub === this.textSub : sub === this.textSub)) {
       this.sub = sub;
       for (const tr of this.v.textTracks) tr.mode = sub < 0 ? 'hidden' : 'showing';
       return;
     }
-    this.textSub = text(sub) ? sub : -1; // what ffmpeg will be sending
+    this.textSub = this.carried(sub, this.textSub);
     this.quality = quality;
     this.sdr = sdr;
     this.tc = false;
@@ -312,7 +320,7 @@ class StreamPlayer {
   }
 
   ask(start, ctl) {
-    const q = new URLSearchParams({ start, at: this.target ?? -1, audio: this.audio, sub: this.sub, quality: this.quality, sdr: this.sdr ? 1 : 0, tc: this.tc ? 1 : 0, hevc: HEVC_OK ? 1 : 0, n: this.gen });
+    const q = new URLSearchParams({ start, at: this.target ?? -1, audio: this.audio, sub: this.wire(), quality: this.quality, sdr: this.sdr ? 1 : 0, tc: this.tc ? 1 : 0, hevc: HEVC_OK ? 1 : 0, n: this.gen });
     return fetch(`${this.src.base}?${q}`, { signal: ctl.signal });
   }
   // Everything the download had to give is in.
@@ -399,7 +407,7 @@ class StreamPlayer {
     const sbs = this.lanes ? this.lanes.map((l) => l.sb) : [this.sb];
     const job = this.filling = { from: Math.max(0, to - BEHIND.step), to };
     try {
-      const q = new URLSearchParams({ start: job.from, end: to, pts: edge.pts, dts: edge.dts, audio: this.audio, sub: this.sub, quality: this.quality, sdr: this.sdr ? 1 : 0, tc: this.tc ? 1 : 0, hevc: HEVC_OK ? 1 : 0, n: gen, fill: 1 });
+      const q = new URLSearchParams({ start: job.from, end: to, pts: edge.pts, dts: edge.dts, audio: this.audio, sub: this.wire(), quality: this.quality, sdr: this.sdr ? 1 : 0, tc: this.tc ? 1 : 0, hevc: HEVC_OK ? 1 : 0, n: gen, fill: 1 });
       const res = await fetch(`${s.base}?${q}`, { signal: this.ctl.signal });
       if (!res.ok) throw new Error('no second download');
       const all = new Uint8Array(await res.arrayBuffer());

@@ -375,6 +375,7 @@ async function resolve(ref) {
 }
 
 module.exports = {
+  all: (kind) => data[kind],
   applyArea, places: () => area.places(data.live), init, refresh, freshen, liveAge, liveAt, LIVE_STALE, refreshGuide, dropBackup, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
   status: () => ({ ...status, accounts: Object.fromEntries([...bySource].map(([k, v]) => [k, { at: v.at, account: v.account, live: v.live.length, movie: v.movie.length, series: v.series.length }])) }),
   get: (id) => index.get(id), sourceOf, live: () => data.live, card

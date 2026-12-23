@@ -166,7 +166,7 @@ function episodesOf(m, type) {
   return eps;
 }
 async function episodes(key) { return episodesOf(await meta(key), split(key).type).filter((e) => !e.soon && !e.tba); }
-async function listed(key) { const m = await meta(key); return { eps: episodesOf(m, split(key).type), ended: schedule.ended(str(m.status, 40)) }; }
+async function listed(key) { const m = await meta(key); return { eps: episodesOf(m, split(key).type), ended: schedule.ended(str(m.status, 40)), status: str(m.status, 40) }; }
 
 // What the release schedule needs to know about a show.
 async function show(key) {
@@ -401,8 +401,9 @@ function because() {
 // Forget titles that are no longer starred or watched.
 function tidy() {
   const st = store.getState();
-  const keep = new Set([...Object.keys(st.rate), ...st.fav.movie, ...st.fav.series, ...Object.values(st.progress).map((p) => p.ref.show || p.ref.id)]);
+  const keep = new Set([...Object.keys(st.rate), ...Object.keys(st.seen), ...st.fav.movie, ...st.fav.series, ...Object.values(st.progress).map((p) => p.ref.show || p.ref.id)]);
   for (const id of Object.keys(st.titles)) if (!keep.has(id)) delete st.titles[id];
+  for (const k of ['kept', 'looked', 'back']) for (const id of Object.keys(st[k])) if (!keep.has(id)) delete st[k][id];
   for (const id of Object.keys(st.picks)) if (!keep.has(id)) delete st.picks[id];
 }
 

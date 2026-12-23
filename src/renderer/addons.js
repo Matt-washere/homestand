@@ -170,13 +170,16 @@ const makeAddons = (x) => {
     };
     const board = async () => {
       const cont = h('div');
+      const later = h('div');
       const top = h('div');
       const rows = cats.filter((c) => c.board);
       const slots = rows.map(() => h('div'));
-      body.replaceChildren(h('div.board', null, top, cont, slots));
+      body.replaceChildren(h('div.board', null, top, cont, slots.slice(0, 2), later, slots.slice(2)));
       const history = async () => {
         const lib = await call('library');
-        if (!gone()) cont.replaceChildren(x.row('Continue watching', lib.next.map((p) => x.contCard(p, history))) || '');
+        if (gone()) return;
+        cont.replaceChildren(x.row('Continue watching', lib.next.map((p) => x.contCard(p, history))) || '');
+        later.replaceChildren(x.row('Upcoming shows', lib.later.map((p) => x.contCard(p, history, true))) || '');
       };
       x.setRefresh(history);
       history();
@@ -206,7 +209,8 @@ const makeAddons = (x) => {
         g?.destroy();
         body.scrollTop = 0;
         const now = c;
-        g = new VirtualGrid(body, { ...(window.HomestandTV ? { minW: 140, height: 4 } : { minW: 206, height: 58 }), aspect: 1.5, gap: 26, render: x.posterCard, empty: 'Nothing in this catalog.', fetch: (offset, limit) => browse(now, { genre: f.genre, offset, limit }) });
+        const above = x.recCard(body.parentElement, body, bar, ['movie', 'series', 'anime'].includes(f.view) && c === mine[0] && f.genre === (c.needsGenre ? c.genres[0] || '' : '') && f.view, () => browse(now, { genre: f.genre }).then((r) => r.items));
+        g = new VirtualGrid(body, { above, ...(window.HomestandTV ? { minW: 140, height: 4 } : { minW: 206, height: 58 }), aspect: 1.5, gap: 26, render: x.posterCard, empty: 'Nothing in this catalog.', fetch: (offset, limit) => browse(now, { genre: f.genre, offset, limit }) });
       };
       x.setRefresh(() => {});
       draw();
@@ -216,9 +220,10 @@ const makeAddons = (x) => {
       g = null;
       tabs();
       const isBoard = f.view === 'board';
+      if (isBoard || f.view === 'find') { x.recCard(body.parentElement, body, bar, ''); x.heroIs(f.view); }
       bar.hidden = isBoard;
       if (f.view === 'find') { x.setRefresh(() => {}); body.parentElement.classList.remove('onboard'); x.finder(bar, body); return; }
-      body.parentElement.classList.toggle('onboard', isBoard);
+      if (isBoard) body.parentElement.classList.add('onboard');
       remember('addons', f);
       body.scrollTop = 0;
       if (isBoard) board(); else { body.replaceChildren(); discover(); }

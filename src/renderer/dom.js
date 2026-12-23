@@ -119,15 +119,15 @@ function toast(msg) {
 // Scroll list that only keeps visible cells in the page, so 100,000 titles scroll like 100.
 // aspect: cell height = width * aspect + height. single: one full-width column.
 class VirtualGrid {
-  constructor(host, { minW, height, gap = 14, aspect, fetch, render, empty, single }) {
-    Object.assign(this, { host, minW, height, gap, aspect, fetch, render, empty, single });
+  constructor(host, { minW, height, gap = 14, aspect, fetch, render, empty, single, above }) {
+    Object.assign(this, { host, minW, height, gap, aspect, fetch, render, empty, single, above }); // above: something that scrolls away with the cards
     this.pages = new Map();
     this.cells = new Map();
     this.total = null;
     this.gen = 0;
     this.PAGE = 60;
     this.inner = h('div.vinner', null, h('div.spin.inline'));
-    host.replaceChildren(this.inner);
+    host.replaceChildren(...[above, this.inner].filter(Boolean));
     this.onScroll = () => { if (!this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.draw(); }); };
     host.addEventListener('scroll', this.onScroll);
     this.ro = new ResizeObserver(() => { const was = this.cw; this.measure(); if (!window.HomestandTV || this.cw !== was) this.clear(); this.draw(); }); // on a TV a change of height keeps the highlighted card
@@ -143,6 +143,8 @@ class VirtualGrid {
     this.ch = this.aspect ? this.cw * this.aspect + this.height : this.height;
     if (this.total != null) this.inner.style.height = Math.ceil(this.total / this.cols) * (this.ch + this.gap) + 'px';
   }
+  // How far down the cards it's scrolled.
+  down() { return this.host.scrollTop - (this.above ? this.inner.getBoundingClientRect().top - this.host.getBoundingClientRect().top + this.host.scrollTop : 0); }
   clear() { for (const c of this.cells.values()) c.remove(); this.cells.clear(); }
   showEmpty() { this.clear(); this.inner.replaceChildren(h('div.empty', null, this.empty || 'Nothing here yet.')); }
   async load(p) {
@@ -166,7 +168,7 @@ class VirtualGrid {
   // Re-query in place (guide moved on, favorites changed) without losing the scroll position.
   async refresh() {
     const gen = ++this.gen;
-    const row = Math.floor(this.host.scrollTop / (this.ch + this.gap));
+    const row = Math.max(0, Math.floor(this.down() / (this.ch + this.gap)));
     const first = Math.floor(row * this.cols / this.PAGE);
     const r = await this.fetch(first * this.PAGE, this.PAGE).catch(() => null);
     if (!r || gen !== this.gen) return;
@@ -183,8 +185,9 @@ class VirtualGrid {
     if (!this.total || this.cw <= 0) return;
     const rh = this.ch + this.gap;
     const extra = window.HomestandTV && this.single ? 6 : 2; // on a TV, the rows a remote reaches next are ready before they're seen
-    const a = Math.max(0, Math.floor(this.host.scrollTop / rh) - extra) * this.cols;
-    const b = Math.min(this.total, (Math.ceil((this.host.scrollTop + this.host.clientHeight) / rh) + extra) * this.cols);
+    const y = this.down();
+    const a = Math.max(0, Math.floor(y / rh) - extra) * this.cols;
+    const b = Math.min(this.total, (Math.max(0, Math.ceil((y + this.host.clientHeight) / rh)) + extra) * this.cols);
     // Ask for the next page early too, so holding the button doesn't run into rows still loading.
     const ahead = Math.floor(Math.min(this.total - 1, b + this.PAGE / 2) / this.PAGE);
     if (!this.pages.has(ahead)) this.load(ahead);
@@ -206,4 +209,20 @@ class VirtualGrid {
       this.cells.set(i, cell);
     }
   }
+}
+
+// The file's own subtitles to use for the first of these languages it has: all the dialogue, rather than only signs and songs.
+function ownSub(subs, names, images) {
+  const part = (s) => /\b(signs?|songs?|forced|commentary)\b/i.test(s.title || '');
+  for (const n of names) {
+    const l = subs.filter((s) => (images || s.type === 'text') && !s.forced && (langName(s.lang) || 'Unknown') === n);
+    if (l.length) return l.find((s) => !part(s)) || l[0];
+  }
+  return null;
+}
+
+// The year a season started, or '' when its episodes have no dates.
+function seasonYear(eps, n) {
+  const at = Math.min(...eps.filter((e) => e.s === n && e.at > 0).map((e) => e.at));
+  return n > 0 && Number.isFinite(at) ? String(new Date(at).getUTCFullYear()) : '';
 }

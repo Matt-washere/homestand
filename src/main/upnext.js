@@ -22,9 +22,18 @@ function after({ eps, id, ts, ended, now = Date.now() }) {
   return null;
 }
 
-// New episodes come first for two weeks, then the rest by when they were watched, then those with nothing to watch yet, soonest first.
+// New episodes come first for two weeks, then the rest by when they were watched, then those with nothing to watch yet, soonest first. A new season about to
+// start (season) isn't left at the end with those.
 function sort(list, now = Date.now()) {
-  const rank = (x) => (x.wait ? 0 : x.plus && now - x.at < 14 * DAY ? 2 : 1);
-  return list.sort((a, b) => rank(b) - rank(a) || (a.wait ? (a.due || Infinity) - (b.due || Infinity) || b.ts - a.ts : Math.max(b.ts, b.at || 0) - Math.max(a.ts, a.at || 0)));
+  const rank = (x) => (x.wait ? (x.season ? 1.5 : 0) : x.plus && now - x.at < 14 * DAY ? 2 : 1);
+  return list.sort((a, b) => rank(b) - rank(a) || (a.wait && b.wait ? (a.due || Infinity) - (b.due || Infinity) || b.ts - a.ts : Math.max(b.ts, b.at || 0) - Math.max(a.ts, a.at || 0)));
 }
-module.exports = { after, sort };
+// What goes in "Continue watching", and what waits in "Upcoming shows": anything more than a week off, and a new season
+// until the day before it starts. Those with no date yet aren't shown at all.
+function split(list, now = Date.now()) {
+  const on = list.filter((x) => !x.wait || x.due);
+  const far = (x) => x.wait && !x.season && (x.turn || x.due - now > 7 * DAY);
+  return { next: on.filter((x) => !far(x)), later: on.filter(far).sort((a, b) => a.due - b.due) };
+}
+
+module.exports = { split, after, sort };

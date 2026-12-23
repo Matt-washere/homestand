@@ -113,6 +113,7 @@ function addHistory(d) {
     st.progress[id] = { key: id, ref, ...(p.title && { title: str(p.title) }), ...(p.sub && { sub: str(p.sub) }), ...(isWeb(p.logo) && { logo: p.logo }), pos: num(p.pos), dur: num(p.dur), ts, done: !!p.done };
   }
   for (const [k, v] of pairs(from.hidden)) st.hidden[idOf(k)] = Math.max(st.hidden[idOf(k)] || 0, when(v));
+  for (const key of ['seen', 'kept']) for (const [k, v] of pairs(from[key])) if (when(v)) st[key][idOf(k)] = Math.max(st[key][idOf(k)] || 0, when(v));
   for (const [k, v] of pairs(from.epCount)) if (!st.epCount[idOf(k)]) st.epCount[idOf(k)] = num(v);
   for (const [k, r] of pairs(from.rate)) if (r && ['like', 'love'].includes(r.v) && !((st.rate[idOf(k)] || {}).ts >= when(r.ts))) st.rate[idOf(k)] = { v: r.v, ts: when(r.ts) };
   for (const [k, c] of pairs(from.titles)) {

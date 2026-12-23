@@ -193,10 +193,13 @@ const Player = (() => {
       if (my !== opening) return;
       now.info = info;
       info.subs = info.subs || [];
-      Object.assign(outside, { list: [], lang: '', at: -1, shift: 0, cues: [], want: [] });
+      Object.assign(outside, { list: [], lang: '', at: -1, shift: 0, cues: [], want: [], kept: new Map() });
+      sides.clear();
       sp.keepCues = false;
       const auto = live || wantSubs(info, App.settings, englishAudio(info.audio));
-      const s = auto && prefs().map((l) => info.subs.find((x) => x.type === 'text' && !x.forced && langName(x.lang) === l)).find(Boolean);
+      const s = auto && ownSub(info.subs, prefs());
+      // Off, but fetched all the same, so that turning them on doesn't interrupt the picture.
+      const ready = (live ? null : (ownSub(info.subs, mine(), sp.images) || info.subs.find((x) => x.type === 'text'))?.index) ?? -1;
       hdrTag.hidden = !info.video?.hdr;
       const fps = Math.round((info.video?.fps || 0) * (info.video?.interlaced && info.video.fps < 31 ? 2 : 1));
       fpsTag.hidden = !fps;
@@ -208,12 +211,13 @@ const Player = (() => {
       lastSub = null;
       clearCues();
       if (cast.on) { // the next one goes to the same device
-        Object.assign(sp, { src: info, wantPlay: true, audio: englishAudio(info.audio), sub: -1, quality: -1, sdr: true, tc: false, ...(info.sidecar ? pickQuality(info.qualities) : {}) });
+        Object.assign(sp, { src: info, wantPlay: true, audio: englishAudio(info.audio), sub: -1, standby: ready, textSub: ready, quality: -1, sdr: true, tc: false, ...(info.sidecar ? pickQuality(info.qualities) : {}) });
         await castTo(cast.on, start || 0);
       } else if (info.sidecar) {
         sp.load(info, { start: start || 0, ...pickQuality(info.qualities) });
         if (s) sideSubs(s.index);
-      } else sp.load(info, { start: start || 0, sub: s ? s.index : -1, audio: englishAudio(info.audio), sdr: !hdrOn() });
+        else if (ready >= 0) setTimeout(() => { if (now?.info === info) sideCuesOf(ready).catch(() => {}); }, 4000); // once the picture is going
+      } else sp.load(info, { start: start || 0, sub: s ? s.index : -1, ready, audio: englishAudio(info.audio), sdr: !hdrOn() });
       showPlay();
       outside.want = auto && !s ? prefs() : [];
       if (!live) findOutside(info.sid);
@@ -271,6 +275,7 @@ const Player = (() => {
 
   // Subtitle languages in order of preference, by name.
   const prefs = () => [App.settings.subLang, App.settings.subLang2].filter(Boolean).map(langName);
+  const mine = () => [...prefs(), langName(navigator.language.slice(0, 2))];
   const wanted = (name) => { const p = prefs(); return !App.settings.subOnly || !p.length || p.includes(name); };
   let lastSub = null;
   // The sound was changed to another language: subtitles follow, when that's what was asked for.
@@ -280,6 +285,14 @@ const Player = (() => {
     const on = wantSubs(now.info, App.settings, i);
     if (on !== wantSubs(now.info, App.settings, was) && on !== (outside.at >= 0 || side >= 0 || sp.sub >= 0)) toggleSubs();
   }
+  // The subtitles that turning them on would use. Picture-based ones come last where they have to be drawn into the video.
+  function likely() {
+    const { subs } = now.info;
+    const own = ownSub(subs, mine(), sp.images);
+    const ext = mine().map((l) => outside.list.find((s) => s.name === l)).find(Boolean);
+    const last = ownSub(subs, mine(), true) || subs.find((s) => s.type === 'text') || subs[0];
+    return own ? { in: own.index } : ext ? { out: ext.n } : last ? { in: last.index } : outside.list[0] ? { out: outside.list[0].n } : null;
+  }
   function toggleSubs() {
     if (!now?.info || now.ref.kind === 'live') return;
     outside.want = [];
@@ -287,10 +300,7 @@ const Player = (() => {
     const pickIn = (i) => (now.info.sidecar ? sideSubs(i) : sp.setTracks({ sub: i }));
     if (outside.at >= 0) { lastSub = { out: outside.at }; useOutside(-1); toast('Subtitles off'); return; }
     if (inside >= 0) { lastSub = { in: inside }; pickIn(-1); toast('Subtitles off'); return; }
-    const order = [...prefs(), langName(navigator.language.slice(0, 2))];
-    const own = order.map((l) => now.info.subs.find((s) => !s.forced && langName(s.lang) === l)).find(Boolean);
-    const ext = order.map((l) => outside.list.find((s) => s.name === l)).find(Boolean);
-    const go = lastSub || (own ? { in: own.index } : ext ? { out: ext.n } : now.info.subs[0] ? { in: now.info.subs[0].index } : outside.list[0] ? { out: outside.list[0].n } : null);
+    const go = lastSub || likely();
     if (!go) { toast('No subtitles for this one'); return; }
     if (go.out != null) useOutside(go.out); else pickIn(go.in);
     toast('Subtitles on');
@@ -320,15 +330,23 @@ const Player = (() => {
   }
 
   // ---- subtitles from add-ons ----
-  const outside = { list: [], lang: '', at: -1, shift: 0, cues: [], want: [] }; // want: languages that come on by themselves once found
+  const outside = { list: [], lang: '', at: -1, shift: 0, cues: [], want: [], kept: new Map() }; // want: languages that come on by themselves once found. kept: ones already fetched
+  function outsideCues(n) {
+    const { kept } = outside;
+    if (!kept.has(n)) { kept.set(n, api.call('subs:load', n)); kept.get(n).catch(() => kept.delete(n)); }
+    return kept.get(n);
+  }
   async function findOutside(sid, again) {
     const { list, more } = await api.call('subs:find', sid).catch(() => ({ list: [] }));
     if (now?.info?.sid !== sid || outside.at >= 0) return; // the numbers belong to the list already in use
     if (more && !again) setTimeout(() => { if (now?.info?.sid === sid && outside.at < 0) findOutside(sid, true); }, 15000);
     if (!list.length) return;
-    outside.list = list.map((s) => ({ ...s, name: langName(s.lang) || 'Unknown' }));
+    const next = list.map((s) => ({ ...s, name: langName(s.lang) || 'Unknown' }));
+    if (JSON.stringify(next) !== JSON.stringify(outside.list)) { outside.kept = new Map(); if (lastSub?.out != null) lastSub = null; } // numbered afresh
+    outside.list = next;
     const auto = sp.sub < 0 && side < 0 && outside.at < 0 && outside.want.map((w) => outside.list.find((s) => s.name === w)).find(Boolean);
     if (auto) useOutside(auto.n, true);
+    else if (sp.sub < 0 && side < 0 && likely()?.out != null) outsideCues(likely().out).catch(() => {}); // ready for when they're turned on
     redrawSubs();
   }
   async function useOutside(n, quietly) {
@@ -339,16 +357,16 @@ const Player = (() => {
     sp.keepCues = n >= 0; // these cover the whole film, so seeking needn't clear them
     clearCues();
     outside.cues = [];
-    if (n < 0) { sp.remote?.changed(); return; }
+    if (n < 0) { ownBack(); sp.remote?.changed(); return; }
     if (sp.sub >= 0) sp.setTracks({ sub: -1 });
     try {
-      const cues = await api.call('subs:load', n);
+      const cues = await outsideCues(n);
       if (now?.info?.sid !== sid || outside.at !== n) return;
       outside.cues = cues;
       clearCues();
       addCues(cues);
       sp.remote?.changed();
-    } catch (e) { if (outside.at === n) { outside.at = -1; sp.keepCues = false; if (!quietly) toast(e.message); redrawSubs(); } }
+    } catch (e) { if (outside.at === n) { outside.at = -1; sp.keepCues = false; ownBack(); if (!quietly) toast(e.message); redrawSubs(); } }
   }
   function shiftOutside(d) {
     outside.shift = d ? Math.round((outside.shift + d) * 100) / 100 : 0;
@@ -382,6 +400,11 @@ const Player = (() => {
   let side = -1; // subtitle track loaded as its own file
   const clearCues = () => { track.mode = 'hidden'; for (const c of [...(track.cues || [])]) track.removeCue(c); };
   const addCues = (cues, show = true) => { if (show) track.mode = 'showing'; for (const c of cues) { const q = new VTTCue(c.s, c.e, c.t); q.line = cueLine; track.addCue(q); } };
+  const sides = new Map(); // those already fetched
+  function sideCuesOf(index) {
+    if (!sides.has(index)) { const p = api.call('subtitle', { sid: now.info.sid, index }); sides.set(index, p); p.catch(() => { if (sides.get(index) === p) sides.delete(index); }); }
+    return sides.get(index);
+  }
   async function sideSubs(index) {
     side = index;
     clearCues();
@@ -389,7 +412,7 @@ const Player = (() => {
     if (index < 0) { sp.remote?.changed(); return; }
     const { sid } = now.info;
     try {
-      const cues = await api.call('subtitle', { sid, index });
+      const cues = await sideCuesOf(index);
       if (now?.info?.sid === sid && side === index) { addCues(cues); sideCues = cues; sp.remote?.changed(); }
     } catch (e) { side = -1; toast(e.message); }
   }
@@ -741,17 +764,19 @@ const Player = (() => {
     const { sidecar } = now.info;
     const inside = outside.at >= 0 ? -1 : sidecar ? side : sp.sub;
     const pick = (i) => { outside.want = []; if (outside.at >= 0) useOutside(-1); if (sidecar) sideSubs(i); else if (i !== sp.sub) sp.setTracks({ sub: i }); };
-    const all = [...now.info.subs.map((s) => ({ name: langName(s.lang) || 'Unknown', lang: s.lang, title: s.title || (s.forced ? 'Forced' : ''), from: 'Embedded', on: s.index === inside, use: () => pick(s.index) })),
+    const all = [...now.info.subs.map((s) => ({ name: langName(s.lang) || 'Unknown', lang: s.lang, title: s.title || (s.forced ? 'Forced' : ''), from: 'Embedded', at: s.index, on: s.index === inside, use: () => pick(s.index) })),
       ...outside.list.map((s) => ({ name: s.name, lang: s.lang, title: s.title, from: s.from, on: s.n === outside.at, use: () => useOutside(s.n) }))];
     const active = all.find((s) => s.on);
-    const mine = [...prefs(), langName(navigator.language.slice(0, 2))];
+    const first = mine();
     const names = [...new Set(all.map((s) => s.name))].filter((n) => wanted(n) || active?.name === n);
-    const rank = (n) => (mine.includes(n) ? mine.indexOf(n) : n === 'Unknown' ? 99 : 50);
+    const rank = (n) => (first.includes(n) ? first.indexOf(n) : n === 'Unknown' ? 99 : 50);
     names.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
     if (!again || (active && !subLang)) subLang = active?.name || '';
     const own = (n) => (n === 'Unknown' ? n : ownName(all.find((s) => s.name === n).lang));
+    // Choosing a language takes the subtitles already here, then the file's own, then an add-on's.
+    const best = (n) => { const l = all.filter((s) => s.name === n); const i = ownSub(now.info.subs, [n], sp.images)?.index; return l.find((s) => s.at >= 0 && s.at === sp.textSub) || l.find((s) => s.at >= 0 && s.at === i) || l.find((s) => s.at == null) || l[0]; };
     const langs = column('Subtitles Languages', opt('OFF', !active, () => { subLang = ''; pick(-1); subsPanel(true); }),
-      ...names.map((n) => opt(own(n), active?.name === n, () => { subLang = n; if (active?.name !== n) all.find((s) => s.name === n).use(); subsPanel(true); })));
+      ...names.map((n) => opt(own(n), active?.name === n, () => { subLang = n; if (active?.name !== n) best(n).use(); subsPanel(true); })));
     const some = all.filter((s) => s.name === subLang);
     const kinds = column('Subtitles Variants', ...some.map((s) => opt(s.title || own(s.name), s.on, () => { if (!s.on) s.use(); subsPanel(true); }, s.from)),
       !some.length && h('p', null, all.length ? 'Choose a language.' : 'No subtitles found.'));
@@ -775,10 +800,15 @@ const Player = (() => {
     if (focus) [...menu.querySelectorAll('.step button')].find((b) => b.getAttribute('aria-label') === focus && !b.disabled)?.focus();
   }
   api.on('rewind', ({ sid, from, to }) => { if (sid === now?.info?.sid) sp.kept = { from, to, at: Date.now() }; });
+  // The file's own subtitles, as they arrive with the picture. Kept while hidden, or while an add-on's are showing, so turning them on is instant.
+  const arrived = { gen: -1, cues: [], have: new Set() };
+  const ownBack = () => { if (arrived.gen === sp.gen && !now.info.sidecar) addCues(arrived.cues, false); };
   api.on('subs', ({ sid, n, cues }) => {
-    if (!now?.info || sid !== now.info.sid || +n !== sp.gen || outside.at >= 0) return;
-    const have = new Set([...(track.cues || [])].map((c) => c.startTime.toFixed(1) + c.text)); // the stretch loaded behind can repeat one
-    addCues(cues.filter((c) => !have.has(c.s.toFixed(1) + c.t)), sp.sub >= 0); // kept while hidden, so turning them back on is instant
+    if (!now?.info || sid !== now.info.sid || +n !== sp.gen) return;
+    if (arrived.gen !== sp.gen) Object.assign(arrived, { gen: sp.gen, cues: [], have: new Set() });
+    const fresh = cues.filter((c) => { const k = c.s.toFixed(1) + c.t; return !arrived.have.has(k) && arrived.have.add(k); }); // the stretch loaded behind can repeat one
+    arrived.cues.push(...fresh);
+    if (outside.at < 0) addCues(fresh, sp.sub >= 0);
   });
 
   function closeDrawer() { drawer.hidden = true; drawerGrid?.destroy(); drawerGrid = null; }

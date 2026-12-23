@@ -1,6 +1,8 @@
-Trailers while you browse: rest on a featured title or open a movie or show, and its trailer starts behind it. Off to begin with; turn it on in Settings, under Player
-Focus trailer hides everything but the trailer, and Mute or Unmute is right beside it
-Trailer volume in Settings
-Anime trailers: an English dubbed one first, when there is one
-Title pages are tidier: the text and buttons sit together at the bottom again, and Like and Love stay in line
-On Android TV: trailers while you browse, Focus trailer, volume and dubbed anime trailers
+Library: finished movies and shows move to Watched by themselves. A show comes back to Saved the day before a new season starts, marked New season
+Press a genre, an actor or a director on a title's page to see their other movies and shows
+Movies, TV Shows and Anime each open with featured titles at the top
+Upcoming shows: a row of its own for episodes over a week away and new seasons, so Continue watching stays short
+Trailers play in the best quality for your screen, with subtitles off, and the featured ones change every 30 seconds
+Subtitles come on right away when you turn them on
+Seasons show their year
+On Android TV: all of the above

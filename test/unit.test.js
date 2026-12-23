@@ -387,6 +387,29 @@ test('subtitles come on by themselves only when asked to', () => {
   assert.equal(wantSubs({ audio: au('') }, s, -1), false); assert.equal(wantSubs({ audio: au('und'), anime: true }, s, -1), true); assert.equal(wantSubs({ audio: au(''), anime: true, dub: true }, s, -1), false);
   assert.equal(wantSubs({ audio: au('eng') }, { ...s, subWhen: '' }, -1), true); assert.equal(wantSubs({ audio: au('jpn') }, { ...s, subWhen: 'off' }, -1), false);
 });
+test('trailers that are not widescreen are enlarged to cover the space', () => {
+  const { cover } = require('../src/main/dubs');
+  assert.equal(cover(200, 113), 1); assert.equal(cover(200, 150), 1.33); assert.equal(cover(200, 84), 1.34); assert.equal(cover(113, 200), 1); assert.equal(cover(), 1);
+});
+test('shows with a while to wait go in a row of their own', () => {
+  const { split } = require('../src/main/upnext'); const now = Date.now(); const d = 864e5;
+  const r = split([{ id: 'half' }, { id: 'stick', wait: true, due: now + d }, { id: 'jackal', wait: true, turn: true, due: now + 68 * d }, { id: 'week', wait: true, turn: true, due: now + 5 * d }, { id: 'far', wait: true, due: now + 20 * d }, { id: 'tomorrow', wait: true, turn: true, season: true, due: now + d / 2 }, { id: 'fallout', wait: true, due: 0 }], now);
+  assert.deepEqual(r.next.map((x) => x.id), ['half', 'stick', 'tomorrow']); assert.deepEqual(r.later.map((x) => x.id), ['week', 'far', 'jackal']);
+});
+test('a season is labelled with the year it started', () => {
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'dom.js'), 'utf8'); const seasonYear = new Function(code.slice(code.indexOf('function seasonYear')) + 'return seasonYear;')();
+  const eps = [{ s: 1, at: Date.UTC(2015, 11, 20) }, { s: 1, at: Date.UTC(2016, 0, 5) }, { s: 2, at: 0 }, { s: 0, at: Date.UTC(2014, 1, 1) }];
+  assert.equal(seasonYear(eps, 1), '2015'); assert.equal(seasonYear(eps, 2), ''); assert.equal(seasonYear(eps, 0), '');
+});
+test('subtitles kept ready are the full ones in a preferred language', () => {
+  const code = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'dom.js'), 'utf8');
+  const langName = (l) => ({ eng: 'English', spa: 'Spanish' }[l] || l);
+  const ownSub = new Function('langName', code.slice(code.indexOf('function ownSub')) + 'return ownSub;')(langName);
+  const sub = (index, lang, title = '', o = {}) => ({ index, lang, title, type: 'text', forced: false, ...o });
+  const l = [sub(3, 'spa'), sub(4, 'eng', 'Signs & Songs'), sub(5, 'eng', 'Full'), sub(6, 'eng', '', { forced: true })];
+  assert.equal(ownSub(l, ['English', 'Spanish']).index, 5); assert.equal(ownSub(l, ['French', 'Spanish']).index, 3); assert.equal(ownSub(l, ['French']), null);
+  const pics = [sub(3, 'eng', '', { type: 'image' }), sub(4, '')]; assert.equal(ownSub(pics, ['English']), null); assert.equal(ownSub(pics, ['English'], true).index, 3); assert.equal(ownSub(pics, ['Unknown']).index, 4);
+});
 test('release schedule: dates from two lists become one', () => {
   const { merge, ended } = require('../src/main/schedule'); const now = Date.UTC(2026, 11, 21); const d = 864e5; const ep = (s, e, at, title = '', more) => ({ s, e, at, title, ...more });
   const own = [ep(0, 1, 0, 'Old special'), ep(1, 1, now - 9 * d), ep(1, 2, now - 2 * d), ep(1, 3, now + 5 * d, 'Real name'), ep(1, 4, 0, 'Episode 4'), ep(2, 1, 0, 'TBA')];
@@ -428,4 +451,54 @@ test('anime trailers: dubbed ones are told apart by their titles', () => {
   assert.ok(s('OFFICIAL English Subtitled Trailer 3', 'Crunchyroll Dubs') < s('Official Trailer'));
   assert.ok(s('2022年10月新番《鏈鋸人》30秒預告') < s('MAIN TRAILER'));
   assert.equal(s('Dublin Nights | Trailer'), 0);
+});
+
+test('people: the right person, no loose matches, and each title once', () => {
+  const p = require('../src/main/people');
+  const rows = [{ who: 'nm1', imdb: 'tt1' }, { who: 'nm2', imdb: 'tt2' }];
+  assert.equal(p.whose(rows, ['nm1', 'nm2'], 'tt2')[0].who, 'nm2');
+  assert.equal(p.whose(rows, ['nm1', 'nm2'], '')[0].who, 'nm1');
+  assert.equal(p.credited({ cast: ['Mariana Treviño'] }, 'Mariana Trevino'), true);
+  assert.equal(p.credited({ cast: ['Bard'], director: undefined }, 'Brad Bird'), false);
+  const m = p.merge([{ imdb: 'tt1', kind: 'movie', name: 'A', year: '2001' }, { imdb: 'tt2', kind: 'series', name: '', year: '' }], [{ imdb: 'tt1', kind: 'movie', at: 3, name: 'A', year: '' }, { imdb: 'tt9', kind: 'series', at: 0, name: 'New', year: '2026' }]);
+  assert.deepEqual(m.map((r) => [r.imdb, r.year]), [['tt1', '2001'], ['tt9', '2026']]);
+});
+
+test('people: from a playlist, only the titles it has', () => {
+  const info = require('../src/main/info'); const catalog = require('../src/main/catalog'); const was = { all: catalog.all, card: catalog.card };
+  const have = { movie: [{ id: 'm1', name: 'EN - Cars 2 (4K)', year: '2011' }, { id: 'm2', name: 'Cars', year: '1999' }, { id: 'm3', name: 'Whatever', imdb: 'tt5' }, { id: 'm4', name: 'Loki', year: '2021' }], series: [{ id: 's1', name: 'Loki', yr: 2021 }] };
+  catalog.all = (k) => have[k]; catalog.card = (it) => ({ id: it.id });
+  try {
+    const l = [{ imdb: 'tt1', kind: 'series', name: 'Loki', year: '2021' }, { imdb: 'tt2', kind: 'movie', name: 'Cars', year: '2006' }, { imdb: 'tt5', kind: 'movie', name: 'Wonder', year: '2017' }, { imdb: 'tt3', kind: 'movie', name: 'Cars 2', year: '2011' }];
+    assert.deepEqual(info.inPlaylist(l).map((c) => c.id), ['s1', 'm3', 'm1']);
+  } finally { Object.assign(catalog, was); }
+});
+
+test('finished titles go to Watched, and a show comes back with a new season', async () => {
+  const store = require('../src/main/store'); const seen = require('../src/main/seen'); const now = Date.now(); const d = 864e5;
+  const ep = (s, e, at = now - 900 * d, o = {}) => ({ id: `x${s}:${e}`, s, e, at, ...o }); const one = [ep(1, 1), ep(1, 2), ep(2, 1), ep(2, 2), ep(0, 1)];
+  const has = (...l) => (id) => l.includes(id); const all = has('x2:1', 'x2:2');
+  assert.equal(seen.finished({ eps: one, ended: true, status: 'Ended' }, all), 'yes', 'season 1 may have been watched elsewhere, and specials don’t count');
+  assert.equal(seen.finished({ eps: one, ended: true }, has('x2:2')), '', 'only the finale'); assert.equal(seen.finished({ eps: one, ended: true }, has('x1:1', 'x1:2', 'x2:1')), '');
+  assert.equal(seen.finished({ eps: one, ended: false, status: 'Continuing' }, all), 'yes', 'between seasons'); assert.equal(seen.finished({ eps: one }, all), 'yes');
+  assert.equal(seen.finished({ eps: [...one.slice(0, 4), ep(3, 1, now + 200 * d, { soon: now + 200 * d }), ep(4, 1, 0, { tba: true })], status: 'Continuing' }, all), 'yes', 'the next season is far off');
+  assert.equal(seen.finished({ eps: [...one.slice(0, 4), ep(2, 3, now + 200 * d, { soon: now + 200 * d })], status: 'Continuing' }, all), 'up', 'the season isn’t over'); assert.equal(seen.finished({ eps: [...one.slice(0, 4), ep(2, 3, 0, { tba: true })], status: 'Continuing' }, all), 'up');
+  assert.equal(seen.finished({ eps: [ep(1, 1, now - 5 * d)] }, has('x1:1')), 'up', 'no status, and just out'); assert.equal(seen.finished({ eps: [...one.slice(0, 4), ep(3, 1, now + d / 2, { soon: now + d / 2 })], ended: true }, all), 'up');
+  const st = store.getState(); for (const k of ['progress', 'seen', 'kept', 'looked', 'back', 'hidden']) st[k] = {}; st.fav.movie = ['m1', 'm2']; st.fav.series = ['x', 'y'];
+  const saw = (id, show, ts) => { st.progress[id] = { key: id, ref: show ? { kind: 'episode', id, show } : { kind: 'movie', id }, pos: 1, dur: 1, done: true, ts }; };
+  saw('m1', '', now - 50 * d); saw('m3', '', now - 60 * d); for (const e of one.slice(0, 4)) saw(e.id, 'x', now - 40 * d); saw('y1:1', 'y', now - 3 * d);
+  let l = { x: { eps: one, ended: true, status: 'Ended' }, y: { eps: [{ ...ep(1, 1, now - 5 * d), id: 'y1:1' }], ended: false, status: 'Continuing' } }; const list = async (id) => l[id];
+  assert.deepEqual(await seen.sweep(list, () => false), { n: 2, back: [] }); assert.deepEqual(st.fav.movie, ['m2']); assert.deepEqual(st.fav.series, ['y']);
+  assert.deepEqual(Object.keys(st.seen).sort(), ['m1', 'm3', 'x']); assert.equal(seen.caughtUp('y'), true);
+  store.toggleFav('movie', 'm1'); seen.movies(); assert.deepEqual(st.fav.movie, ['m1', 'm2'], 'starred again by hand: left alone'); saw('m1', '', now + 9e3); assert.equal(seen.movies(), 1, 'until it’s watched again');
+  l = { ...l, x: { eps: [...one.slice(0, 4), ep(3, 1, now - d), ep(3, 2, now - d), one[4]], ended: false, status: 'Continuing' } };
+  assert.deepEqual((await seen.sweep(list, () => false)).back, [], 'looked at a moment ago');
+  assert.deepEqual((await seen.sweep(list, () => false, true)).back, ['x'], 'asked to look again'); assert.equal(st.fav.series[0], 'x'); assert.ok(!st.seen.x && st.back.x); assert.equal(st.epCount.x, 5, 'two of seven are new');
+  const soon = (n) => since([...one.slice(0, 4), ep(3, 1, now + n * d, { soon: now + n * d })]).length; const since = (eps) => seen.since({ eps }, (id) => !id.startsWith('x3'), now - 40 * d);
+  assert.equal(soon(0.9), 1, 'out tomorrow'); assert.equal(soon(1.5), 0); assert.equal(soon(20), 0);
+  // The date was known, so it's looked at again the moment that's a day away, even though it was looked at lately.
+  st.seen.w = now - 40 * d; saw('w1:1', 'w', now - 40 * d); const due = now + d / 2; st.looked.w = { ts: now - 40 * d, at: now - 0.7 * d, due }; l.w = { eps: [{ ...ep(1, 1), id: 'w1:1' }, { ...ep(2, 1, due, { soon: due }), id: 'w2:1' }], status: 'Continuing' };
+  assert.deepEqual((await seen.sweep(list, () => false)).back, ['w']); assert.equal(st.fav.series[0], 'w'); delete st.progress['w1:1']; st.fav.series.shift();
+  st.looked.x.at = 0; assert.deepEqual(await seen.sweep(list, () => false), { n: 0, back: [] }); assert.ok(st.fav.series.includes('x'));
+  saw('m2', '', now); store.save({ moveSeen: false }); seen.movies(); assert.ok(st.seen.m2 && st.fav.movie.includes('m2')); store.save({ moveSeen: true }); seen.forget('m2'); seen.movies(); assert.ok(!st.seen.m2, 'marked unwatched');
 });

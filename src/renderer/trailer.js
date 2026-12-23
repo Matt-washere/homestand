@@ -1,15 +1,38 @@
 'use strict';
 // Trailers, played inside the app with YouTube's own embedded player. On a PC that player keeps its usual
 // controls; on a TV the remote drives it: OK pauses, left and right skip, Back closes.
+
+// YouTube picks the quality by how big its player is, and nothing else can ask for more. So the player is laid
+// out at least as wide as the screen, and never under 1080p, then shrunk to the place it's shown in.
+function trailerFrame(src, props) {
+  const frame = h('iframe', { src, title: 'Trailer', ...props });
+  const el = h('div.tvid', null, frame);
+  let zoom = 1; // more than 1 for a trailer that isn't widescreen, to fill the space
+  const fit = (z) => {
+    if (typeof z === 'number') zoom = z;
+    const w = el.clientWidth;
+    if (!w) return;
+    const wide = Math.max(w, window.HomestandTV ? 1920 / devicePixelRatio : Math.max(1920, screen.width * devicePixelRatio));
+    const k = w / wide;
+    frame.style.cssText = `width:${wide}px;height:${el.clientHeight / k}px;transform:translate(${(1 - zoom) * 50 * k}%,${(1 - zoom) * 50 * k}%) scale(${k * zoom})`;
+  };
+  new ResizeObserver(() => fit()).observe(el);
+  return { el, frame, fit };
+}
+// Subtitles start off. Its subtitles load a moment after the picture does, so it's told more than once.
+function trailerQuiet(send) { for (const ms of [0, 300, 900, 2000]) setTimeout(() => send('setOption', 'captions', 'track', {}), ms); }
+
 const Trailer = (() => {
   const TV = !!window.HomestandTV;
   const box = document.body.appendChild(h('section', { id: 'trailer', hidden: true, tabindex: '-1', 'aria-label': 'Trailer' }));
   const note = h('div.trnote', { hidden: true });
   let frame = null;
+  let pic = null;
   let key = '';
   let left = []; // other trailers for this title, for when one can't be played here
   let state = -1; // YouTube's: 1 playing, 2 paused, 0 ended
   let at = 0;
+  let fresh = true; // hasn't played yet
   let back = null;
   let after = null; // what to do when it closes
   let hello;
@@ -24,9 +47,10 @@ const Trailer = (() => {
     state = -1;
     at = 0;
     say('');
-    const next = h('iframe', { src: t, allow: 'autoplay; encrypted-media; fullscreen', title: 'Trailer' });
-    if (frame) frame.replaceWith(next); else box.querySelector('.trpic').append(next);
-    frame = next;
+    fresh = true;
+    pic?.remove();
+    ({ el: pic, frame } = trailerFrame(t, { allow: 'autoplay; encrypted-media; fullscreen' }));
+    box.querySelector('.trpic').append(pic);
     // The player only reports back once it has been spoken to.
     clearInterval(hello);
     hello = setInterval(() => tell({ event: 'listening', id: 1, channel: 'widget' }), 400);
@@ -76,7 +100,7 @@ const Trailer = (() => {
     if (s === state) return;
     state = s;
     if (s >= 0) clearInterval(hello);
-    if (s === 1) say('');
+    if (s === 1) { say(''); if (fresh) { fresh = false; const f = frame; trailerQuiet((...a) => { if (frame === f) send(...a); }); } }
     if (s === 0) close();
   }
   const skip = (n) => { at = Math.max(0, at + n); send('seekTo', at, true); };
@@ -96,6 +120,14 @@ const Trailer = (() => {
 // with). The player loads out of sight and only fades in once it's really playing; if it's slow or can't play,
 // the picture simply stays. It's kept between titles, because giving it another video is much quicker than
 // loading it again.
+// In a slideshow, a title whose trailer is showing gets this long before the next one. The filling bar is the timer,
+// so it carries on from where it is, only slower.
+function trailerTurn(bar, on) {
+  const a = bar?.getAnimations({ subtree: true }).find((x) => x.animationName);
+  if (!a || on === a.playbackRate < 1) return;
+  const left = a.effect.getComputedTiming().endTime - (a.currentTime || 0);
+  a.playbackRate = on ? Math.min(0.99, Math.max(1, left) / 30000) : 1;
+}
 const Preview = (() => {
   const WAIT = 450;    // rest on a title this long before anything is fetched
   const CLEAN = 4300;  // YouTube shows its own title and buttons for this long (and again after any seek); it fades in once they've gone
@@ -104,8 +136,12 @@ const Preview = (() => {
   let box = null;
   let hold = null;     // told true while a trailer is showing, so a slideshow can wait
   let frame = null;
+  let pic = null;
   let state = -1;
   let ids = [];
+  let fit = null;
+  let zooms = {};
+  let zoom = 1;
   let lastUrl = '';
   let busy = false;    // loading or playing
   let shown = false;
@@ -157,6 +193,7 @@ const Preview = (() => {
     if (on) came = document.activeElement;
     alone = on;
     box?.classList.toggle('alone', on);
+    fit?.(on ? 1 : zoom); // focused, all of it is shown
     document.body.classList.toggle('focusing', on);
     paint();
     wake();
@@ -172,7 +209,7 @@ const Preview = (() => {
     else return TV || /^(Arrow|Page|Home|End)/.test(k);
     return true;
   }
-  function drop() { clearInterval(hello); clearInterval(watch); frame?.remove(); frame = null; }
+  function drop() { clearInterval(hello); clearInterval(watch); pic?.remove(); pic = null; frame = null; }
   // Stops what's playing. gone: take the player away too, rather than keep it ready for the next title.
   function off(gone) {
     turn++;
@@ -198,11 +235,13 @@ const Preview = (() => {
     busy = true;
     if (frame) send('loadVideoById', id);
     else {
-      frame = h('iframe', { src: first, allow: 'autoplay; encrypted-media', title: 'Trailer', tabindex: '-1', 'aria-hidden': 'true' });
-      box.replaceChildren(frame);
+      ({ el: pic, frame, fit } = trailerFrame(first, { allow: 'autoplay; encrypted-media', tabindex: '-1', 'aria-hidden': 'true' }));
+      box.replaceChildren(pic);
       clearInterval(watch);
       watch = setInterval(check, 300);
     }
+    zoom = zooms[id] || 1;
+    fit(zoom);
     clearInterval(hello);
     hello = setInterval(() => tell({ event: 'listening', id: 1, channel: 'widget' }), 250);
     clearTimeout(slowT);
@@ -234,6 +273,7 @@ const Preview = (() => {
       const r = await api.call('vod:trailer:auto', { id: it.id, kind: it.kind }).catch(() => null);
       if (my !== turn || !r?.ids.length || !may()) return;
       ids = [...r.ids];
+      zooms = r.zoom || {};
       lastUrl = r.url;
       load(r.url);
     }, WAIT);
@@ -247,7 +287,7 @@ const Preview = (() => {
     if (!Number.isFinite(s) || s === state) return;
     state = s;
     if (s >= 0) clearInterval(hello);
-    if (s === 1) played = played || Date.now();
+    if (s === 1 && !played) { played = Date.now(); trailerQuiet(send); }
     if (s === 0) off();
   });
   // That one can't be played here: try the title's next trailer.
