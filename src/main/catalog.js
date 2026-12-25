@@ -42,6 +42,20 @@ async function readGz(p) {
   try { return JSON.parse((await gunzip(await fs.promises.readFile(p))).toString()); } catch { return null; }
 }
 
+// A playlist's own movies and shows are left out while add-ons provide those: they can be a hundred thousand
+// titles that nothing shows, and take most of the memory and starting time. Ones already saved or watched are kept.
+const slim = () => !!process.env.HOMESTAND_SLIM && store.load().vodMode === 'addons';
+function trim(c) {
+  if (c.slim || !slim()) return false;
+  const { fav, progress } = store.getState();
+  const used = new Set([...fav.movie, ...fav.series, ...Object.values(progress).map((p) => p.ref.show || p.ref.id)]);
+  for (const k of ['movie', 'series']) c[k] = c[k].filter((x) => used.has(x.id));
+  c.slim = true;
+  return true;
+}
+const whole = (c) => !c.slim || slim(); // false: movies and shows were left out, but are wanted now
+const keep = (id, c) => writeGz(catFile(id), { ...c, live: strip(c.live), movie: strip(c.movie), series: strip(c.series) });
+
 function rebuild() {
   data = { live: [], movie: [], series: [], vod: [] };
   index = new Map();
@@ -109,19 +123,30 @@ async function doFacts() {
   set({ text: '', factsAt: facts.at });
 }
 
-async function init(cb) {
+// calm: on a TV, settles once the home screen is up. The guide is the biggest file there is, and nothing on that screen needs it.
+let guideRead = null; // until then nobody knows how old the guide is, so none is downloaded
+async function init(cb, calm) {
   notify = cb;
-  for (const src of store.load().sources) {
-    const c = await readGz(catFile(src.id));
-    if (c) bySource.set(src.id, c);
-  }
-  facts = (await readGz(store.file('imdb.json.gz'))) || facts;
-  status.factsAt = facts.at;
-  rebuild();
-  const g = await readGz(store.file('guide.json.gz'));
-  if (g) { epg.use(epg.merge([new Map(g.list)])); Object.assign(status, { guideAt: g.at || 0, guidePart: g.part, backupAt: g.backupAt, localAt: g.localAt, localFor: g.localFor }); }
+  let read;
+  guideRead = new Promise((ok) => { read = ok; });
+  try { await load(calm); } finally { read(); }
   notify();
   refresh(false);
+}
+async function load(calm) {
+  for (const src of store.load().sources) {
+    const c = await readGz(catFile(src.id));
+    if (!c) continue;
+    bySource.set(src.id, c);
+    if (trim(c)) keep(src.id, c).catch(() => {}); // the next start reads the smaller one
+  }
+  if (!slim()) facts = (await readGz(store.file('imdb.json.gz'))) || facts;
+  status.factsAt = facts.at;
+  rebuild();
+  if (process.env.HOMESTAND_SLIM) notify(); // the channels show while the guide, a much bigger file, is read
+  if (calm) await calm;
+  const g = await readGz(store.file('guide.json.gz'));
+  if (g) { epg.use(epg.merge([new Map(g.list)])); Object.assign(status, { guideAt: g.at || 0, guidePart: g.part, backupAt: g.backupAt, localAt: g.localAt, localFor: g.localFor }); }
 }
 
 function refresh(force) {
@@ -138,20 +163,25 @@ async function doRefresh(force) {
   let changed = false;
   for (const src of sources) {
     const have = bySource.get(src.id);
-    if (!force && have && Date.now() - have.at < STALE) continue;
+    if (!force && have && whole(have) && Date.now() - have.at < STALE) { if (trim(have)) await keep(src.id, have); continue; }
     set({ loading: true, text: `Loading ${src.name}…` });
     try {
       let last = 0;
+      const few = slim();
       const c = await pl.loadSource(src, (n) => {
-        if (Date.now() - last > 250) { last = Date.now(); set({ text: `Loading ${src.name}: ${n.toLocaleString()} titles` }); }
-      });
-      if (!c.live.length && !c.movie.length && !c.series.length) throw new Error('The playlist loaded but was empty.');
+        if (Date.now() - last > 250) { last = Date.now(); set({ text: `Loading ${src.name}: ${n.toLocaleString()} ${few ? 'channels' : 'titles'}` }); }
+      }, few);
+      if (few) { // what was saved or watched from this playlist stays
+        c.slim = true;
+        if (have) { trim(have); c.movie = have.movie; c.series = have.series; }
+      }
+      if (!few && !c.live.length && !c.movie.length && !c.series.length) throw new Error('The playlist loaded but was empty.');
       c.at = Date.now();
       bySource.set(src.id, c);
       if (c.warning) status.errors[src.id] = c.warning; else delete status.errors[src.id];
       changed = true;
       rebuild();
-      await writeGz(catFile(src.id), { ...c, live: strip(c.live), movie: strip(c.movie), series: strip(c.series) });
+      await keep(src.id, c);
     } catch (e) {
       status.errors[src.id] = e.message; // any earlier copy stays usable
     }
@@ -179,12 +209,12 @@ async function doFreshen() {
     c.triedAt = Date.now(); // a provider that's down isn't asked again at once
     const urls = (src.urls || []).filter((u) => u.kind === 'live');
     try {
-      const got = await pl.loadSource(src.type === 'm3u' && urls.length ? { ...src, urls } : src, () => {});
+      const got = await pl.loadSource(src.type === 'm3u' && urls.length ? { ...src, urls } : src, () => {}, slim());
       if (!got.live.length || bySource.get(src.id) !== c) continue;
       c.live = got.live;
       c.liveAt = Date.now();
       changed = true;
-      await writeGz(catFile(src.id), { ...c, live: strip(c.live), movie: strip(c.movie), series: strip(c.series) });
+      await keep(src.id, c);
     } catch { /* the list already here stays */ }
   }
   if (changed) { rebuild(); notify(); }
@@ -203,6 +233,7 @@ const BACKUP_LOCAL = 'https://epgshare01.online/epgshare01/epg_ripper_US_LOCALS1
 const tries = {}; // a guide that's down isn't asked again at once
 let wanted = false; // asked for again while already running, such as a new city
 async function doGuide(force) {
+  await guideRead;
   if (!data.live.length) return;
   const { sources, guideBackup, area: where } = store.load();
   const now = Date.now();
@@ -377,6 +408,6 @@ async function resolve(ref) {
 module.exports = {
   all: (kind) => data[kind],
   applyArea, places: () => area.places(data.live), init, refresh, freshen, liveAge, liveAt, LIVE_STALE, refreshGuide, dropBackup, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
-  status: () => ({ ...status, accounts: Object.fromEntries([...bySource].map(([k, v]) => [k, { at: v.at, account: v.account, live: v.live.length, movie: v.movie.length, series: v.series.length }])) }),
+  status: () => ({ ...status, accounts: Object.fromEntries([...bySource].map(([k, v]) => [k, { at: v.at, account: v.account, slim: !!v.slim, live: v.live.length, movie: v.movie.length, series: v.series.length }])) }),
   get: (id) => index.get(id), sourceOf, live: () => data.live, card
 };

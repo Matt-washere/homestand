@@ -175,9 +175,11 @@ const makeAddons = (x) => {
       const rows = cats.filter((c) => c.board);
       const slots = rows.map(() => h('div'));
       body.replaceChildren(h('div.board', null, top, cont, slots.slice(0, 2), later, slots.slice(2)));
+      let asked = 0;
       const history = async () => {
+        const n = ++asked;
         const lib = await call('library');
-        if (gone()) return;
+        if (gone() || n !== asked) return; // asked again since: that answer is newer
         cont.replaceChildren(x.row('Continue watching', lib.next.map((p) => x.contCard(p, history))) || '');
         later.replaceChildren(x.row('Upcoming shows', lib.later.map((p) => x.contCard(p, history, true))) || '');
       };
@@ -279,7 +281,7 @@ const makeAddons = (x) => {
       q.r = r;
       draw(q);
     };
-    // In the add-on's own order (it knows best which are popular and good); dubs are only marked.
+    // In the order they came (rank.js, or the add-on's own if that's chosen in Settings); dubs are only marked.
     const draw = (q) => {
       if (!q.r) return;
       const dub = (s) => !!o.anime && isDub(s);

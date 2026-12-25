@@ -1,6 +1,7 @@
 'use strict';
 // Movies and shows from add-ons: catalogs to browse, title details, the streams on offer, and subtitles.
 // Titles and episodes are named "a|type|id", which can't clash with playlist ids.
+const fs = require('fs');
 const addons = require('./addons');
 const store = require('./store');
 const hls = require('./hls');
@@ -87,7 +88,35 @@ const find = (key) => {
 
 // Catalogs come a page at a time with no total, so keep what has loaded and say there's more until there isn't.
 const lists = new Map();
-async function browse({ key, genre, offset = 0, limit = 24 }) {
+// The first page of each row is written down, so Browse is there at once the next time the app opens. The rows are
+// then asked for again quietly, one after another, and the newer ones show on the next visit.
+const SHELF = 24;
+let shelf = null;
+let shelfT;
+let later = Promise.resolve();
+const asked = new Map(); // when each was last asked for again
+const shelved = () => shelf || (shelf = (() => { try { return JSON.parse(fs.readFileSync(store.file('shelf.json'), 'utf8')) || {}; } catch { return {}; } })());
+function shelve(k, items) {
+  const s = shelved();
+  s[k] = { at: Date.now(), items: items.slice(0, SHELF) };
+  const old = Object.keys(s).sort((a, b) => s[b].at - s[a].at).slice(40);
+  for (const x of old) delete s[x];
+  clearTimeout(shelfT);
+  shelfT = setTimeout(() => fs.promises.writeFile(store.file('shelf.json.tmp'), JSON.stringify(s)).then(() => fs.promises.rename(store.file('shelf.json.tmp'), store.file('shelf.json'))).catch(() => {}), 3000);
+}
+async function browse(q) {
+  const first = process.env.HOMESTAND_SLIM && !q.offset && (q.limit || SHELF) === SHELF;
+  if (!first) return browseNow(q);
+  const { addon } = find(q.key); // still installed
+  const k = [addon.url, q.key, q.genre || ''].join('\u0001');
+  const have = shelved()[k];
+  const fresh = () => browseNow(q).then((r) => { if (r.items.length) shelve(k, r.items); return r; });
+  if (!have || Date.now() - have.at > 3 * 86400e3 || lists.has(q.key + '\u0001' + (q.genre || ''))) return fresh();
+  for (const c of have.items) if (!seen.has(c.id)) seen.set(c.id, c);
+  if (Date.now() - Math.max(have.at, asked.get(k) || 0) > 30 * 60e3) { asked.set(k, Date.now()); later = later.then(() => new Promise((ok) => setTimeout(ok, 4000))).then(fresh).catch(() => {}); }
+  return { total: have.items.length + 60, items: have.items.map(star) };
+}
+async function browseNow({ key, genre, offset = 0, limit = 24 }) {
   const { addon, type, id, anime } = find(key);
   // Every anime genre is a view of the same list, so switching between them needs no new requests.
   const k = key + '\u0001' + (anime ? '' : genre || '');
@@ -166,7 +195,44 @@ function episodesOf(m, type) {
   return eps;
 }
 async function episodes(key) { return episodesOf(await meta(key), split(key).type).filter((e) => !e.soon && !e.tba); }
-async function listed(key) { const m = await meta(key); return { eps: episodesOf(m, split(key).type), ended: schedule.ended(str(m.status, 40)), status: str(m.status, 40) }; }
+const listOf = (m, key) => ({ eps: episodesOf(m, split(key).type), ended: schedule.ended(str(m.status, 40)), status: str(m.status, 40) });
+async function listed(key) { return listOf(await meta(key), key); }
+
+// The same for "Continue watching", which can't wait for an answer about every show each time the app opens. What was
+// last heard is written down and used at once; then each is asked again quietly, and news() is told if anything differs.
+const NOTED = 80;
+let notes = null;
+let notesT;
+let news = () => {};
+let checking = Promise.resolve();
+let calm = Promise.resolve();
+const quietly = (p) => { if (p) checking = calm = p; }; // a TV asks once its home screen is up
+const heardNow = new Set(); // answered since the app opened
+const asking = new Set();
+const noted = () => notes || (notes = (() => { try { return JSON.parse(fs.readFileSync(store.file('lists.json'), 'utf8')) || {}; } catch { return {}; } })());
+const slim = (m) => ({ status: str(m.status, 40), videos: list(m.videos).filter((v) => v && v.id).map((v) => ({ id: v.id, season: v.season, episode: v.episode, number: v.number, name: str(v.name || v.title, 200), released: v.released || v.firstAired })) });
+async function hear(key) {
+  const m = await meta(key);
+  heardNow.add(key);
+  const s = noted();
+  const was = s[key] && JSON.stringify(s[key].m);
+  s[key] = { at: Date.now(), m: slim(m) };
+  for (const x of Object.keys(s).sort((a, b) => s[b].at - s[a].at).slice(NOTED)) delete s[x];
+  clearTimeout(notesT);
+  notesT = setTimeout(() => fs.promises.writeFile(store.file('lists.json.tmp'), JSON.stringify(s)).then(() => fs.promises.rename(store.file('lists.json.tmp'), store.file('lists.json'))).catch(() => {}), 3000);
+  return { m, changed: was !== JSON.stringify(s[key].m) };
+}
+async function listedSoon(key) {
+  const have = noted()[key];
+  if (heardNow.has(key)) return listed(key);
+  if (!have || Date.now() - have.at > 14 * 86400e3) return listOf((await hear(key)).m, key);
+  if (!asking.has(key)) {
+    asking.add(key);
+    checking = checking.then(() => hear(key)).then((r) => { if (r.changed) news(); }, () => {}).finally(() => { asking.delete(key); });
+  }
+  return listOf(have.m, key);
+}
+const onNews = (f) => { news = f; };
 
 // What the release schedule needs to know about a show.
 async function show(key) {
@@ -199,6 +265,7 @@ async function details(key) {
 const counts = new Map();
 async function countEpisodes(ids) {
   const todo = ids.filter(mine).slice(0, 60);
+  await calm;
   for (let i = 0; i < todo.length; i += 6) await Promise.all(todo.slice(i, i + 6).map((id) => episodes(id).then((e) => counts.set(id, e.length)).catch(() => {})));
 }
 
@@ -259,6 +326,25 @@ async function fetchStreams({ addon, ref }) {
 // The same list with each file's own name and size, for choosing one without the viewer (ahead.js).
 const offers = async (q) => (await streams(q)).map((x) => { const { s } = found.get(x.n); const h = s.behaviorHints || {}; return { ...x, file: str(h.filename, 300), size: +h.videoSize || 0 }; });
 
+// For the viewer to choose from, best first unless they'd rather have each add-on's own order.
+async function ranked(q) {
+  const order = store.load().sourceOrder;
+  if (order === 'addon') return streams(q);
+  return require('./rank')[order === 'easy' ? 'easy' : 'best'](await offers(q), hoursOf(q.ref)).map(({ file, size, ...x }) => x);
+}
+const hoursOf = (ref) => (ref.runtime > 10 ? ref.runtime / 60 : ref.kind === 'movie' ? 2 : 0.8);
+// For a TV that can't keep up with what's playing (target): another copy from the same add-on. The list it already gave is
+// used, so nothing is opened here. { n, name, bytes, from: the one playing, to go back to }
+async function lighter(ref, target, down) {
+  if (!target || !target.pick) return null;
+  const all = await offers({ addon: target.pick.addon, ref });
+  const hit = match(all, target.pick, ref.id);
+  const now = hit && all.find((x) => x.n === hit.n);
+  if (!now) return null;
+  const r = require('./rank').lighter(all, now, hoursOf(ref), target.video && target.video.size, down);
+  return r && { n: r.x.n, tier: r.tier, bytes: r.bytes, from: { n: now.n, tier: require('./rank').facts(now).tier, bytes: (target.video && target.video.size) || require('./rank').facts(now).bytes } };
+}
+
 const nameOf = (s) => str((s.behaviorHints && s.behaviorHints.filename) || s.description || s.title || s.name, 400);
 const groupOf = (s) => str(s.behaviorHints && s.behaviorHints.bingeGroup, 400);
 // Carrying on with a title: the very same file if it's still offered, or for another episode the
@@ -272,7 +358,14 @@ async function choose(ref, kept) {
   const pick = kept || store.getState().picks[ref.show || ref.id];
   if (!pick) return null;
   const raw = await streams({ addon: pick.addon, ref }).catch(() => []);
-  return match(raw, pick, ref.id);
+  const hit = match(raw, pick, ref.id);
+  if (hit || !pick.file) return hit;
+  // Chosen on another device, where that add-on may be set up differently: the same file from any other one will do.
+  const { type, id } = split(ref.id);
+  const rest = addons.able('stream', type, id).filter((a) => a.id !== pick.addon);
+  const all = await Promise.all(rest.map((a) => Promise.race([streams({ addon: a.id, ref }).catch(() => []), new Promise((ok) => setTimeout(ok, 8000, []))])));
+  for (const l of all) { const h = match(l, { ...pick, group: '' }, ref.id); if (h) return h; }
+  return null;
 }
 
 // Follow redirects once and play the final address; otherwise every seek would repeat the whole lookup.
@@ -316,7 +409,9 @@ async function resolve(ref, kept) {
     pick: { addon: f.addon, video: ref.id, file: nameOf(f.s), group: groupOf(f.s) }
   };
 }
-const setPick = (ref, pick) => { store.getState().picks[ref.show || ref.id] = pick; store.saveState(); };
+const setPick = (ref, pick) => { store.getState().picks[ref.show || ref.id] = { ...pick, at: Date.now() }; store.saveState(); chosen(); };
+let chosen = () => {};
+const onPick = (f) => { chosen = f; };
 const webLink = (n) => (found.get(n) || {}).web || '';
 
 // ---- subtitles ----
@@ -407,4 +502,4 @@ function tidy() {
   for (const id of Object.keys(st.picks)) if (!keep.has(id)) delete st.picks[id];
 }
 
-module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, show, episodes, listed, countEpisodes, counts, streamers, streams, offers, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailersFor };
+module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, show, episodes, listed, listedSoon, onNews, onPick, quietly, savedLists: noted, countEpisodes, counts, streamers, streams, offers, ranked, lighter, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailersFor };

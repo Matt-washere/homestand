@@ -19,7 +19,7 @@ const signed = (k, o) => (k.secret ? { ...o, client_secret: k.secret } : o);
 const keep = (patch) => store.save({ trakt: { ...cfg(), ...patch } });
 let tell = () => {};
 
-async function ask(path, { method = 'GET', body, auth = true } = {}) {
+async function ask(path, { method = 'GET', body, auth = true, pages } = {}) {
   const k = keys();
   if (!k) throw new Error('Add your Trakt Client ID first.');
   const headers = { 'Content-Type': 'application/json', 'trakt-api-version': '2', 'trakt-api-key': k.id, 'User-Agent': 'Homestand' };
@@ -27,7 +27,16 @@ async function ask(path, { method = 'GET', body, auth = true } = {}) {
   const r = await fetch(API + path, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(20000) });
   if (r.status === 401 && auth) { keep({ token: null }); tell({ signedOut: true }); throw new Error('Trakt signed this device out. Connect again in Settings.'); }
   if (!r.ok) throw Object.assign(new Error(`Trakt answered ${r.status}`), { status: r.status });
+  if (pages) pages.count = +r.headers.get('x-pagination-page-count') || 1;
   return r.status === 204 ? null : r.json().catch(() => null);
+}
+// Everything finished since then (or ever), newest first. It comes 250 at a time.
+async function finished(since) {
+  const pages = {};
+  const q = (n) => `/sync/history?${since ? `start_at=${new Date(since).toISOString()}&` : ''}limit=250&page=${n}`;
+  const out = [...((await ask(q(1), { pages })) || [])];
+  for (let n = 2; n <= Math.min(pages.count, 200); n++) out.push(...((await ask(q(n))) || []));
+  return out;
 }
 // A renewal can be used only once, so requests made at the same time share it.
 let renewing = null;
@@ -90,7 +99,8 @@ async function disconnect() {
   const t = cfg().token;
   const k = keys();
   if (t && k) await fetch(API + '/oauth/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(signed(k, { token: t.access, client_id: k.id })), signal: AbortSignal.timeout(10000) }).catch(() => {});
-  keep({ token: null, user: '', last: '' });
+  keep({ token: null, user: '', last: '', lists: '' });
+  sentAt = 0;
 }
 const on = () => !!(keys() && cfg().token);
 const status = () => ({ keys: !!keys(), built: !!(built && built.id) && !cfg().id, on: on(), user: cfg().user || '', at: cfg().at || 0, error: cfg().error || '' });
@@ -149,33 +159,63 @@ function marked(refs, yes, imdbOf) {
 // ---- bringing back what was watched elsewhere ----
 const poster = (imdb) => `https://images.metahub.space/poster/medium/${imdb}/img`;
 const card = (type, x) => vod.card({ id: x.ids.imdb, type, name: x.title, year: x.year, poster: poster(x.ids.imdb) }, type);
-async function sync(force) {
-  if (!on()) return { changed: false };
+const DAY = 864e5;
+const RECENT = 14 * DAY;
+const DEEP = 2; // raised when the whole history has to be read again: Trakt's list of watched shows stopped saying which episodes
+let going = null; // the sync under way, shared by whoever asks meanwhile
+function sync(force) {
+  if (!on()) return Promise.resolve({ changed: false });
+  if (going) return force && !going.force ? going.done.catch(() => {}).then(() => sync(true)) : going.done;
+  const mine = { force: !!force };
+  going = mine;
+  mine.done = run(force).finally(() => { if (going === mine) going = null; });
+  return mine.done;
+}
+async function run(force) {
   try {
-    const act = await ask('/sync/last_activities');
+    const { last, good, deep, all } = cfg();
+    // What's newest is small and comes first, all asked for together: where things were stopped, and what was finished lately.
+    // It's used even when Trakt says nothing has changed, so nothing missed once stays missed. The whole history can be
+    // long, so it follows, once a day at most. The first time there's only the whole history.
+    const [act, paused, lately] = await Promise.all([ask('/sync/last_activities'), ask('/sync/playback?extended=full'), last ? finished((good || Date.now() - RECENT) - DAY) : null]);
     const stamp = JSON.stringify([act && act.movies, act && act.episodes]);
-    if (!force && stamp === cfg().last) { keep({ at: Date.now(), error: '' }); return { changed: false }; }
-    const [paused, movies, shows] = await Promise.all([ask('/sync/playback?extended=full'), ask('/sync/watched/movies'), ask('/sync/watched/shows')]);
+    let n = 0;
+    if (last) {
+      n = take({ paused, lately });
+      if (n) tell({ synced: n });
+      early({ changed: n > 0 });
+    }
+    const picks = share((act && act.lists && act.lists.updated_at) || 'none');
+    const whole = force || !last || deep !== DEEP || (stamp !== last && !(Date.now() - all < DAY));
+    const more = whole ? take({ paused, lately: await finished(), first: !last }) : 0;
+    keep({ last: stamp, at: Date.now(), good: Date.now(), error: '', ...(whole ? { deep: DEEP, all: Date.now() } : {}) });
+    if (more) tell({ synced: more });
+    await picks;
+    return { changed: n + more > 0, n: n + more };
+  } catch (e) {
+    keep({ at: Date.now(), error: e.message });
+    throw e;
+  }
+}
+// Puts Trakt's lists with what's known here. Gives how many movies and episodes that changed.
+function take({ paused, lately, first }) {
     const entries = new Map();
+    // A title followed here, or watched elsewhere lately, belongs on "Continue watching" with its next episode. Old history doesn't.
+    const known = new Set(Object.values(store.getState().progress).map((p) => p.ref.show || p.ref.id));
     const entry = (type, x, at) => {
       const id = vod.uid(type, x.ids.imdb);
-      if (!entries.has(id)) entries.set(id, { id, at, saved: false, progress: [], hide: true, card: card(type, x) });
+      if (!entries.has(id)) entries.set(id, { id, at, saved: false, progress: [], hide: !known.has(id) && (first || at < Date.now() - RECENT), card: card(type, x) });
       const en = entries.get(id);
       en.at = Math.max(en.at, at);
       return en;
     };
-    for (const m of movies || []) {
-      if (!m.movie || !m.movie.ids || !/^tt\d+$/.test(m.movie.ids.imdb || '')) continue;
-      const at = Date.parse(m.last_watched_at) || 0;
-      entry('movie', m.movie, at).progress.push({ ref: { kind: 'movie', id: vod.uid('movie', m.movie.ids.imdb) }, pos: 1, dur: 1, ts: at, done: true });
-    }
-    for (const s of shows || []) {
-      if (!s.show || !s.show.ids || !/^tt\d+$/.test(s.show.ids.imdb || '')) continue;
-      const imdb = s.show.ids.imdb;
-      const en = entry('series', s.show, Date.parse(s.last_watched_at) || 0);
-      for (const se of s.seasons || []) for (const ep of se.episodes || []) {
-        const at = Date.parse(ep.last_watched_at) || 0;
-        en.progress.push({ ref: { kind: 'episode', id: vod.uid('series', `${imdb}:${se.number}:${ep.number}`), show: en.id, s: se.number, e: ep.number }, pos: 1, dur: 1, ts: at, done: true });
+    for (const w of lately || []) {
+      const at = Date.parse(w.watched_at) || 0;
+      if (w.type === 'movie' && w.movie && /^tt\d+$/.test((w.movie.ids || {}).imdb || '')) entry('movie', w.movie, at).progress.push({ ref: { kind: 'movie', id: vod.uid('movie', w.movie.ids.imdb) }, pos: 1, dur: 1, ts: at, done: true });
+      else if (w.type === 'episode' && w.show && w.episode && /^tt\d+$/.test((w.show.ids || {}).imdb || '')) {
+        const en = entry('series', w.show, at);
+        const { season: s, number: e } = w.episode;
+        en.progress.push({ ref: { kind: 'episode', id: vod.uid('series', `${w.show.ids.imdb}:${s}:${e}`), show: en.id, s, e }, pos: 1, dur: 1, ts: at, done: true });
       }
     }
     // Part-watched: these go on "Continue watching", at the same place. A length known here beats Trakt's running time.
@@ -202,20 +242,74 @@ async function sync(force) {
         en.progress.push({ ref: { kind: 'episode', id: vod.uid('series', `${p.show.ids.imdb}:${s}:${e}`), show: en.id, s, e }, title: p.show.title, sub: `S${s} E${e}${title ? ' · ' + title : ''}`, pos: pct * dur, dur, ts: at, done: false });
       }
     }
-    const n = store.merge([...entries.values()], { library: true });
-    keep({ last: stamp, at: Date.now(), error: '' });
-    if (n.watched) tell({ synced: n.watched });
-    return { changed: n.watched > 0, n: n.watched };
-  } catch (e) {
-    keep({ at: Date.now(), error: e.message });
-    throw e;
+    return entries.size ? store.merge([...entries.values()], { library: true }).watched : 0;
+}
+// ---- the source last played for each title, for the viewer's other devices ----
+// Trakt has no place for this, so it's written in the description of a private list of theirs. Only made when they turn
+// it on (settings.sharePicks); a device that finds the list joins in, unless it was turned off there. Names of files, never links.
+const LIST = 'Homestand';
+const ABOUT = 'Homestand keeps the source you last played for each title here, for your other devices.';
+const MOST = 40;
+const short = (id) => String(id).replace(/^a\|/, '');
+function readPicks(text) {
+  const out = new Map();
+  let j;
+  try { j = JSON.parse(String(text || '').slice(String(text || '').indexOf('{'))); } catch { return out; }
+  const s = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+  for (const [k, v] of Object.entries(j || {}).slice(0, 200)) if (/^[\w-]{1,20}\|[\w:.-]{1,80}$/.test(k) && Array.isArray(v) && v[0] > 0 && s(v[1], 40)) out.set('a|' + k, { at: v[0] * 1000, addon: s(v[1], 40), video: v[2] ? 'a|' + s(v[2], 200) : 'a|' + k, file: s(v[3], 300), group: s(v[4], 300) });
+  return out;
+}
+const writePicks = (all) => ABOUT + '\n' + JSON.stringify(Object.fromEntries([...all].sort((a, b) => b[1].at - a[1].at).slice(0, MOST).map(([k, p]) => [short(k), [Math.round(p.at / 1000), p.addon, p.video === k ? '' : short(p.video), p.file, p.group]])));
+// When a source was chosen. Ones from before this was kept: when that very episode or movie was watched.
+const chosenAt = (p) => p.at || (store.getState().progress[p.video] || {}).ts || 0;
+let shared = Promise.resolve();
+let sentAt = 0; // local choices up to here are on the list
+function share(lists) { shared = shared.then(() => doShare(lists)).catch(() => 0); return shared; }
+// lists: when Trakt says a list last changed; left out after a source was chosen here. Gives how many came in.
+async function doShare(lists) {
+  const want = store.load().sharePicks;
+  if (!on() || want === false) return 0;
+  const { picks } = store.getState();
+  const mine = Object.entries(picks).filter(([k, p]) => p && p.addon && k.startsWith('a|'));
+  const due = mine.some(([, p]) => chosenAt(p) > sentAt);
+  if (lists ? lists === cfg().lists && !due : !due) return 0;
+  const list = ((await ask('/users/me/lists')) || []).find((l) => l && l.name === LIST && l.privacy === 'private');
+  if (!list && !want) { if (lists) keep({ lists }); return 0; }
+  if (list && !want) store.save({ sharePicks: true });
+  const all = readPicks(list && list.description);
+  let n = 0;
+  for (const [k, p] of all) if (p.at > (picks[k] ? chosenAt(picks[k]) : 0) + 999) { picks[k] = p; n++; }
+  if (n) store.saveState();
+  let more = false;
+  for (const [k, p] of mine) { const at = chosenAt(p); if (at && picks[k] === p && at > ((all.get(k) || {}).at || 0) + 999) { all.set(k, { ...p, at }); more = true; } }
+  if (!list) await ask('/users/me/lists', { method: 'POST', body: { name: LIST, description: writePicks(all), privacy: 'private', display_numbers: false, allow_comments: false } });
+  else if (more) await ask('/users/me/lists/' + list.ids.trakt, { method: 'PUT', body: { description: writePicks(all) } });
+  sentAt = Math.max(sentAt, ...mine.map(([, p]) => chosenAt(p)));
+  if (lists) keep({ lists });
+  if (n) tell({ lists: true });
+  return n;
+}
+let shareT;
+function picked() { clearTimeout(shareT); shareT = setTimeout(() => share(), 3000); }
+
+// Settles once the newest things from Trakt are in (or there's nothing to wait for): a TV keeps its logo up until then.
+let early = () => {};
+const fresh = new Promise((ok) => { early = ok; });
+// Looks now, unless that was done in the last minute. The network can take a moment to come back after sleep.
+let looked = 0;
+async function look() {
+  if (!on() || Math.abs(Date.now() - looked) < 60e3) return;
+  looked = Date.now();
+  for (const wait of [1500, 3000, 6000, 12000, 0]) {
+    try { await sync(); return; } catch (e) { if (e.status || !on() || !wait) return; }
+    await new Promise((ok) => setTimeout(ok, wait));
   }
 }
-// Every 15 minutes while open, and soon after starting.
+// As the app starts, every 15 minutes while it's open, and whenever the viewer comes back to it (look).
 function begin(send) {
   tell = send || tell;
-  setTimeout(() => sync().catch(() => {}), 8000);
+  look().finally(() => early({ changed: false }));
   setInterval(() => sync().catch(() => {}), 15 * 60e3).unref?.();
 }
 
-module.exports = { start, wait, cancel, disconnect, status, progress, stopped, marked, sync, begin, item };
+module.exports = { start, wait, cancel, disconnect, status, progress, stopped, marked, sync, begin, look, fresh, item, picked, readPicks, writePicks };

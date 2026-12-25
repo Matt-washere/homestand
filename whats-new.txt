@@ -1,8 +1,9 @@
-Library: finished movies and shows move to Watched by themselves. A show comes back to Saved the day before a new season starts, marked New season
-Press a genre, an actor or a director on a title's page to see their other movies and shows
-Movies, TV Shows and Anime each open with featured titles at the top
-Upcoming shows: a row of its own for episodes over a week away and new seasons, so Continue watching stays short
-Trailers play in the best quality for your screen, with subtitles off, and the featured ones change every 30 seconds
-Subtitles come on right away when you turn them on
-Seasons show their year
-On Android TV: all of the above
+Sources start with the best picture there is, in the smaller files many people use, then one a step down. Settings, Movies and add-ons, can put easier-to-play ones first instead, or keep the add-on’s own order
+What you watched on another device shows up as the app opens, and again whenever you come back to it (with Trakt)
+Same source on every device: Resume plays the file you last used, even if that was on your TV. Turn it on under Trakt in Settings
+Movies & TV remembers its rows, so they’re there as soon as you open it
+Uses less memory when your movies and shows come from add-ons
+Lower usage, in Settings under Interface: for older or slower PCs, keeps much less video in memory and stops moving artwork
+Trailers stop when you switch to another window or minimize the app, and carry on when you come back
+Fixed: episodes watched on another device could go missing, because Trakt changed how it lists them
+Fixed: an episode you’d already watched elsewhere still showed as new, and its show dropped out of Continue watching

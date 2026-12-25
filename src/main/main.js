@@ -2,6 +2,7 @@
 const { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker, screen, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
+process.env.HOMESTAND_SLIM ??= '1'; // while add-ons provide the movies and shows, the playlist's own aren't read (catalog.js)
 if (process.env.HOMESTAND_DATA) app.setPath('userData', process.env.HOMESTAND_DATA); // isolated profile for tests
 else carryOver();
 
@@ -98,7 +99,7 @@ async function upNext(limit) {
   const back = (id, p) => { const t = st.back[id] || 0; return t > p.ts ? t : 0; };
   const order = [...newest].sort((a, b) => Math.max(b[1].ts, back(...b)) - Math.max(a[1].ts, back(...a)));
   // Finished episodes need the show's list to find the next one; ask for those together, not one by one.
-  for (const [id, p] of order.slice(0, limit)) if (vod.mine(id) && p.done && p.ref.show) epsOf(id);
+  for (const [id, p] of order.slice(0, limit)) if (vod.mine(id) && p.done && p.ref.show && !((st.hidden[id] || 0) >= Math.max(p.ts, back(id, p)))) vod.listedSoon(id).catch(() => {});
   for (const [id, p] of order) {
     if (out.length - waiting >= limit) break;
     const it = title(id);
@@ -106,7 +107,7 @@ async function upNext(limit) {
     const base = { id, kind: it.kind, title: it.name, logo: it.logo, year: it.year, ts: p.ts };
     if (!p.ref.show) { if (!p.done && p.pos > 20) out.push({ ...base, ref: p.ref, sub: it.year || '', pos: p.pos, dur: p.dur }); continue; }
     if (!p.done) { out.push({ ...base, ref: p.ref, sub: p.sub, pos: p.pos > 20 ? p.pos : 0, dur: p.dur }); continue; }
-    const l = vod.mine(id) ? await vod.listed(id).catch(() => null) : { eps: await epsOf(id), ended: true }; // a playlist lists only what's out
+    const l = vod.mine(id) ? await vod.listedSoon(id).catch(() => null) : { eps: await epsOf(id), ended: true }; // a playlist lists only what's out
     const n = l && l.eps && upnext.after({ ...l, id: p.ref.id, ts: p.ts });
     if (!n || (n.wait && (!n.due || waiting >= 30))) continue;
     if (n.wait) waiting++;
@@ -134,6 +135,8 @@ async function library() {
       // Only what's already loaded can be checked without waiting on a request.
       const own = vod.mine(c.id) ? vod.counts.get(c.id) : (catalog.get(c.id).eps || []).length;
       if (own && st.epCount[c.id]) c.fresh = Math.max(0, own - st.epCount[c.id]);
+      // An episode already watched isn't new, even if this device never opened the show since.
+      if (c.fresh) { const l = vod.mine(c.id) ? await vod.listedSoon(c.id).catch(() => null) : catalog.get(c.id); if (l && l.eps) c.fresh = Math.min(c.fresh, seen.unwatched(l.eps)); }
       c.coming = coming.get(c.id) || 0;
       c.caught = !c.next && !(c.fresh > 0) && seen.caughtUp(c.id);
     }
@@ -213,7 +216,7 @@ const shiftKey = () => { const p = (playing.target && playing.target.pick) || {}
 function listenAhead(duration) {
   const { ref, target, sid } = playing;
   const s = store.load();
-  if (s.introListen === false || s.introAhead === false || ref.kind !== 'episode' || !ref.show || !target.addon || target.local || !(duration > 300)) return false;
+  if (s.light || s.introListen === false || s.introAhead === false || ref.kind !== 'episode' || !ref.show || !target.addon || target.local || !(duration > 300)) return false;
   if (!media.ffmpegPath() && !media.listen) return false;
   const key = heardKey();
   if (heard.theme(key) || heard.others(key, ref.id).length > 1) return false;
@@ -310,6 +313,7 @@ const handlers = {
     delete e.ref.pick; // a number that only means something until the app closes
     trakt.progress(e, subtitleId);
     vod.remember(e.ref.show || e.ref.id);
+    store.watchedFor(e);
     const P = store.getState().progress;
     const was = !!(P[e.key] && P[e.key].done);
     store.setProgress(e);
@@ -358,13 +362,13 @@ const handlers = {
   },
   'subs:load': (n) => (n >= KEPT_SUBS ? downloads.loadSub(playing && playing.target.id, n - KEPT_SUBS) : vod.loadSubs(n)),
   // { sid, chapters, duration } -> { intro, recap, outro }, each { s, e } in seconds when known
-  skips: async ({ sid, chapters, duration }) => {
+  skips: async ({ sid, chapters, duration, quiet }) => {
     if (!playing || playing.sid !== sid) return {};
     const parts = await skips.find({ what: playing.what, chapters, duration, online: store.load().skipLookup !== false });
     if (chapters && chapters.length && parts.intro && skips.fromChapters(chapters, duration).intro) return parts; // the file's own chapters are already right for it
     const by = (store.getState().introShift || {})[shiftKey()] || 0;
     const ear = heard.known(sid); // recognised by its sound: right for this very file
-    return { ...skips.shifted(parts, by), shift: by, ...(ear ? { intro: ear, heard: true } : {}), ...(!ear && listenAhead(duration) ? { ahead: true } : {}) };
+    return { ...skips.shifted(parts, by), shift: by, ...(ear ? { intro: ear, heard: true } : {}), ...(!ear && !quiet && listenAhead(duration) ? { ahead: true } : {}) };
   },
   // ok: whether the player has enough in hand to share the connection
   'skips:ahead': ({ sid, ok }) => ahead.go(sid, !!ok),
@@ -486,7 +490,8 @@ const handlers = {
     let note = '';
     if (mode === 'addons') await addons.installStarters().catch((e) => { note = e.message; });
     store.save({ vodMode: mode });
-    if (mode === 'playlist') catalog.refreshFacts();
+    if (process.env.HOMESTAND_SLIM) catalog.refresh(false).then(() => catalog.refresh(false)); // read or drop the playlist's own movies
+    else if (mode === 'playlist') catalog.refreshFacts();
     return { ...boot(), note };
   },
   'vod:catalogs': () => vod.catalogs(),
@@ -495,7 +500,8 @@ const handlers = {
   people: ({ name, id }) => worksOf(String(name).slice(0, 100), String(id)),
   'vod:suggest': (q) => (viaAddons() ? suggest.suggest(String(q)) : []),
   'vod:streamers': (ref) => vod.streamers(ref),
-  'vod:streams': (q) => vod.streams(q),
+  'vod:streams': (q) => vod.ranked(q),
+  'vod:lighter': ({ sid, down }) => (playing && playing.sid === sid && playing.target.addon ? vod.lighter(playing.ref, playing.target, down) : null),
   'vod:because': () => (viaAddons() ? vod.because() : null),
   'vod:trailer': async (id) => (await trailersOf(id)).map((v) => media.trailer(v)),
   // For trailers that start by themselves: the ids to try, and the page that plays the first.
@@ -621,6 +627,7 @@ function createWindow() {
   win.webContents.on('did-finish-load', applyZoom);
   // Closing the small window pauses and brings the full one back, rather than ending the app.
   win.on('close', (e) => { if (small && !quitting) { e.preventDefault(); send('window:small', { close: true }); } });
+  win.on('focus', () => { trakt.look(); });
   win.on('minimize', () => send('minimized', true));
   win.on('enter-full-screen', () => send('fullscreen', true));
   win.on('leave-full-screen', () => send('fullscreen', false));
@@ -660,6 +667,13 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
+    // First, so what was watched elsewhere is there by the time the window is. Finished titles are looked for a little later.
+    const began = Date.now();
+    trakt.begin((d) => { send('trakt', d); if (d.synced && Date.now() - began > 20000) sweepSeen(); });
+    let newsT;
+    vod.quietly(media.calm);
+    vod.onPick(trakt.picked);
+    vod.onNews(() => { clearTimeout(newsT); newsT = setTimeout(() => send('trakt', { lists: true }), 1500); }); // a show's episodes changed since last time
     await media.start();
     media.setSubs((d) => send('subs', d));
     heard.setFile(store.file('heard.json'));
@@ -679,10 +693,9 @@ else {
     });
     createWindow();
     watchCursor();
-    catalog.init(() => send('status', { status: catalog.status(), counts: catalog.counts() }));
+    catalog.init(() => send('status', { status: catalog.status(), counts: catalog.counts() }), media.calm);
     setInterval(() => { if (store.load().sources.length) catalog.refresh(false); backup.autoSave(); }, 30 * 60e3);
     setTimeout(backup.autoSave, 20e3);
-    trakt.begin((d) => { send('trakt', d); if (d.synced) sweepSeen(); });
     setTimeout(sweepSeen, 20000); // once the playlist has loaded
     setInterval(sweepSeen, 3600e3).unref?.();
   });

@@ -103,6 +103,7 @@ const Trailer = (() => {
     if (s === 1) { say(''); if (fresh) { fresh = false; const f = frame; trailerQuiet((...a) => { if (frame === f) send(...a); }); } }
     if (s === 0) close();
   }
+  if (!TV) api.on('minimized', () => { if (!box.hidden && state === 1) send('pauseVideo'); });
   const skip = (n) => { at = Math.max(0, at + n); send('seekTo', at, true); };
   // Returns true when the key was used.
   function press(k) {
@@ -159,7 +160,12 @@ const Preview = (() => {
   const mode = () => App.settings?.autoTrailer || '';
   const tell = (m) => frame?.contentWindow?.postMessage(JSON.stringify(m), '*');
   const send = (func, ...args) => tell({ event: 'command', func, args });
+  // Not while another window is being used, or this one is minimized. (A TV has only the one.)
+  const inUse = () => TV || document.hasFocus();
+  let last = null;     // what it was asked to play, for when the viewer comes back
+  let left = false;    // stopped, or not started, because they were away
   const may = () => {
+    if (!inUse()) { left = true; return false; }
     if (!mode() || !box?.isConnected || document.hidden || Player.active() || Trailer.info().open || document.querySelector('dialog[open]')) return false;
     const d = document.querySelector('.details');
     if (d && !d.contains(box)) return false;
@@ -265,6 +271,8 @@ const Preview = (() => {
     off(b !== box);
     box = b;
     hold = wait || null;
+    last = { b, it, wait };
+    left = false;
     if (!mode() || !it?.id || Date.now() - touched > AWAY) return;
     since = Date.now();
     const my = turn;
@@ -296,6 +304,8 @@ const Preview = (() => {
     if (!id) { off(true); return; }
     load(lastUrl.replace(/[\w-]{6,20}(?=\?)/, id));
   }
+  if (!TV) addEventListener('blur', () => setTimeout(() => { if (busy && !inUse()) check(); }, 50)); // the trailer itself being clicked isn't leaving
+  if (!TV) addEventListener('focus', () => { touched = Date.now(); if (left && !busy && last?.b.isConnected) on(last.b, last.it, last.wait); });
   const touch = () => { touched = Date.now(); if (alone) wake(); };
   for (const n of ['pointermove', 'pointerdown', 'wheel', 'keydown']) addEventListener(n, touch, { passive: true, capture: true });
   return { on, off, touch, press, buttons, info: () => ({ focus: alone, loud, busy, shown, state, frame: !!frame, ms: Date.now() - since }) };

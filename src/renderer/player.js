@@ -640,6 +640,7 @@ const Player = (() => {
   }
 
   const long = (s) => [s / 3600, s / 60 % 60, s % 60].map((x) => String(Math.max(0, Math.floor(x))).padStart(2, '0')).join(':');
+  const write = (el, t) => { if (el.textContent !== t) el.textContent = t; }; // the same words again would still be drawn again
   function paint() {
     if (!now || dragging) return;
     const D = now.info?.duration || 0;
@@ -653,23 +654,23 @@ const Player = (() => {
         fill.style.width = x(w.r ? w.at : Date.now()) + '%';
         buf.style.left = w.r ? x(w.from) + '%' : '0'; // how far back it goes, up to live
         buf.style.width = w.r ? x(w.to) - x(w.from) + '%' : '0';
-        cur.textContent = clock(w.lo);
-        dur.textContent = clock(w.hi);
+        write(cur, clock(w.lo));
+        write(dur, clock(w.hi));
       }
-      if (p) sub.textContent = p.t;
+      if (p) write(sub, p.t);
       root.classList.toggle('canrewind', !!w?.r);
       const b = video.buffered;
       const late = w?.r ? sp.late() : 0;
       liveB.classList.toggle('behind', !sp.wantPlay || (w?.r ? late > 12 : b.length > 0 && b.end(b.length - 1) - video.currentTime > 25));
-      liveB.textContent = late > 12 ? `LIVE  −${hms(late)}` : 'LIVE';
+      write(liveB, late > 12 ? `LIVE  −${hms(late)}` : 'LIVE');
       return;
     }
     seekrow.hidden = false;
     buf.style.left = '0';
     fill.style.width = D ? t / D * 100 + '%' : '0';
     buf.style.width = D ? Math.min(100, (t + sp.ahead()) / D * 100) + '%' : '0';
-    cur.textContent = long(t);
-    dur.textContent = D ? long(D) : '';
+    write(cur, long(t));
+    write(dur, D ? long(D) : '');
     bar.setAttribute('aria-valuetext', hms(t));
     const p = partNow(t);
     if (p && skipB.dataset.kind !== p.kind) { skipB.dataset.kind = p.kind; skipB.replaceChildren(NAMES[p.kind], h('kbd', null, 'S')); }

@@ -55,7 +55,7 @@ const App = (() => {
     $('nav').replaceChildren(h('div.brand', null, h('img', { src: 'logo.png', alt: '' }), h('span', null, 'Homestand')), list, b('settings'), h('div.grow.dragwin'), h('div.navstatus', null, S.status.text || ''));
   }
   function go(id, arg) {
-    if (TV && ['home', 'live', 'search'].includes(id)) id = 'guide'; // the TV opens on the guide, and has no such pages
+    if (TV && ['home', 'live', 'search'].includes(id)) id = 'guide'; // the TV has no such pages
     for (const f of cleanup) f();
     cleanup = [];
     refreshPage = null;
@@ -1198,6 +1198,7 @@ const App = (() => {
   // Looks that depend on settings: subtitles in the player, and spoiler blur.
   function styled() {
     document.body.classList.toggle('blurnew', !!S.settings.blurNew);
+    document.body.classList.toggle('light', !TV && !!S.settings.light);
     Player.restyle(S.settings);
   }
   const Settings = makeSettings({
@@ -1250,13 +1251,18 @@ const App = (() => {
     details(ref.show ? 'series' : 'movie', ref.show || ref.id, ref.s, null, ref.id);
   }
   // Back from the player: show updated progress and "continue watching".
+  // Where the app opens. On a TV that's always Browse, whichever tab was used last.
+  function start() {
+    if (TV) { remember('vod', { ...last.vod, kind: 'board' }); remember('addons', { ...last.addons, view: 'board', key: '', genre: '' }); }
+    go(TV && S.settings.vodMode ? 'vod' : 'home');
+  }
   function resumed() {
     if (Title.refresh(true)) return;
     if (page === 'home' || page === 'mylist') setTimeout(() => refreshPage?.(), 60);
   }
 
-  api.call('boot').then((b) => { S = b; styled(); go('home'); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
-  return { openSheet, get updates() { return !!S?.updates; }, playLive, resumed, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; },
+  api.call('boot').then((b) => { S = b; styled(); start(); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
+  return { openSheet, get updates() { return !!S?.updates; }, playLive, resumed, start, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; },
     findChannel: (text) => { if (guideFind) guideFind(text); else { findLater = text; go('guide'); } },
     findTitle: (text) => { lastFind = text; findJump = true; go('vod', 'find'); }, chooseSource, peek, playFrom: (d, i) => { const p = d.progress[d.eps[i].id]; playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0); }, go, save: (p) => Settings.save(p), get settings() { return S.settings; } };
 })();

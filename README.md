@@ -159,6 +159,16 @@ Each picture is a separate connection to your provider. When your provider's ser
 
 After that it checks Trakt when it starts and every 15 minutes, or straight away with **Sync now**. Your Trakt app's ID and sign-in stay on that device and aren't included in backups. If you build Homestand yourself, keep your Client ID out of your fork's code; enter it in Settings like anyone else.
 
+#### Resume with the same source on every device
+
+Start a movie on your TV, and **Resume** on your PC can play the very same file, without choosing a source again. It's off until you turn it on:
+
+1. Connect Trakt on each device, with the same Trakt account (the steps above).
+2. On one of them, go to **Settings → Profile and backup → Trakt** and turn on **Same source on every device**.
+3. Open Homestand on the others. They join in by themselves.
+
+Trakt has no place for this, so Homestand makes one private list in your Trakt account, called **Homestand**, and writes the file name and add-on of the last source for your 40 most recent titles in its description. It never writes links, keys or passwords. The list counts toward the number of lists your Trakt account can have. Both devices need an add-on that offers that file; if none does, you choose a source as usual. To stop, turn the setting off on every device, then delete the list on Trakt.
+
 ## How to use it
 
 <img src="docs/add-playlist.jpg" alt="The Add playlist window" width="720">
@@ -248,7 +258,7 @@ Homestand connects to:
 - **Cinemeta, Metahub and IMDb,** for posters, descriptions, genres and ratings. Cinemeta and Metahub are sent the title or IMDb number. You can turn this off in Settings.
 - **IMDb's title suggestions,** for search: what you type is sent when the popular titles don't already match it. Also when you press an actor's or director's name, to find who that is.
 - **Wikidata,** only when you press an actor's or director's name, for their other movies and shows. It's sent that person's IMDb number.
-- **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got.
+- **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got. With **Same source on every device** turned on, it also keeps the file names of the sources you last played, on a private list.
 - **YouTube,** when you press Trailer, or while you browse if you turn on **Play trailers while browsing**. Trailers play in YouTube's own embedded player. For anime it's also asked for the trailers' titles, to find a dubbed one; you can turn that off in Settings.
 - **IntroDB,** for where an episode's intro, recap and credits are. It's sent the show's IMDb number, season and episode. You can turn this off in Settings.
 - **TVmaze and AniList,** only when you open a show's release schedule. TVmaze is sent the show's IMDb number; AniList is sent the name of an anime when no other source has its next date.

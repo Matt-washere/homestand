@@ -228,8 +228,9 @@ const tileCount = () => tiles.size;
 const webHeaders = (s) => ({ 'User-Agent': s.userAgent, ...s.headers });
 // Memory for video that's loaded and not being shown, in MB: more on PCs that have plenty.
 const ROOM = os.totalmem() > 15e9 ? 900 : os.totalmem() > 7.5e9 ? 500 : 300;
+const roomNow = () => (store.load().light ? 150 : ROOM); // 'Lower usage' in Settings
 // fill: whether a second short download is fine. A playlist provider may count it as another stream, so only with add-ons.
-const reply = (s) => ({ sid: s.sid, live: s.live, room: ROOM, local: s.local, rewind: !!s.keep, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
+const reply = (s) => ({ sid: s.sid, live: s.live, room: roomNow(), local: s.local, rewind: !!s.keep, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
 
 // Tiles: pictures up to 1080p are passed through as they are; anything that has to be re-encoded becomes 720p.
 const TILE_COPY = 1080;

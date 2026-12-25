@@ -35,7 +35,8 @@ const makeSettings = (x) => {
     const part = (k, name, hint) => row(name, hint, h('select', { onchange: (e) => save({ homeRows: { ...want, [k]: e.target.value } }) }, [['auto', 'Automatic'], ['show', 'Always show'], ['hide', 'Never show']].map(([v, t]) => h('option', { value: v, selected: v === want[k] }, t))));
     return [
       card('Display', choose('zoom', 'Interface size', TV ? 'Makes everything on screen bigger or smaller.' : 'Ctrl and + or − also works.', [[0.8, '80%'], [0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%'], ...(TV ? [] : [[1.75, '175%']])]),
-        toggle('blurNew', 'Blur unwatched episode pictures', 'Avoids spoilers.')),
+        toggle('blurNew', 'Blur unwatched episode pictures', 'Avoids spoilers.'),
+        !TV && toggle('light', 'Lower usage', 'For older or slower PCs. Keeps much less video in memory, so skipping far back may take a moment to load. Artwork stays still, and intros aren’t learned ahead of time. Picture quality stays the same. Memory use drops from the next video you play.')),
       !TV && card('Home', part('vod', 'Movies and shows', window.makeNow ? 'Choose Never show to leave a section out.' : 'Automatic puts what you watch most first, and drops sections you never use.'), part('live', 'Channels'), part('sports', 'Games')),
       card('Sidebar', x.navOrder().map((id, i, all) => {
         const move = (d) => { const n = [...all]; n.splice(i, 1); n.splice(i + d, 0, id); x.saveNav(n).then(() => draw()); };
@@ -55,7 +56,7 @@ const makeSettings = (x) => {
   }
   function content() {
     const { mode, addons, bring } = Addons.settingsParts(() => draw());
-    return [card('Movies and shows', mode, bring, toggle('fetchInfo', 'Look up posters, genres and descriptions', 'For playlist titles. Uses Cinemeta, Metahub and IMDb, which are public movie databases. The first two are sent the titles or IMDb numbers you browse. IMDb data is a 240 MB download, at most every two weeks unless many new titles appear.')),
+    return [card('Movies and shows', mode, bring, Addons.on() && choose('sourceOrder', 'Order of sources', 'Best picture puts the sharpest first, in smaller files many people use, then one a step down. Easiest to play prefers 1080p over big 4K files.', [['best', 'Best picture'], ['easy', 'Easiest to play'], ['addon', 'As the add-on lists them']]), toggle('fetchInfo', 'Look up posters, genres and descriptions', 'For playlist titles. Uses Cinemeta, Metahub and IMDb, which are public movie databases. The first two are sent the titles or IMDb numbers you browse. IMDb data is a 240 MB download, at most every two weeks unless many new titles appear.')),
       h('section.sgroup', null, h('h2', null, 'Add-ons'), addons)];
   }
   function player() {
@@ -90,6 +91,7 @@ const makeSettings = (x) => {
         toggle('introAhead', 'Learn intros before you need them', 'The first time you play a show from an add-on, quietly fetches the start of the next two episodes to learn the theme song, usually in time for the first one. Uses the smallest copies that are ready, once for each show, and waits while your video is loading. Needs the setting above.'),
         toggle('skipLookup', 'Find intros and recaps online', 'Shows Skip intro and Skip recap on episodes, using IntroDB, a free community list of timings. It’s sent the show’s IMDb number, season and episode. Chapters marked in the file are used either way.'),
         !TV && toggle('pauseMin', 'Pause when minimized', 'Pauses when you minimize the window.'),
+        TV && toggle('smooth', 'Smooth mode', 'When a movie or show from an add-on keeps stuttering, carries on from the same spot with a smaller copy: just as sharp if there is one. You can go back with one press. Only one copy is ever open at a time.'),
         TV && toggle('matchRate', 'Match the TV to the film’s frame rate', 'Stops the slight judder of 24 fps films on a 60 Hz TV. The screen goes dark for a second or two when a film starts and after it ends. Only switches when it helps; live TV never switches.')),
       !TV && card('Picture and sound', toggle('surround', '5.1 surround sound', 'Turn on if your PC is connected to a surround system. Leave off for headphones or stereo speakers.'),
         toggle('hdr', 'HDR output', 'For an HDR monitor with HDR switched on in Windows (Win + Alt + B). When off, HDR movies are converted to look right on a normal screen. Changing this restarts Homestand.', () => call('restart')))
@@ -102,7 +104,7 @@ const makeSettings = (x) => {
       const acc = a && a.account;
       const e = (status.errors || {})[q.id];
       return h('div.set', null, h('div', null, h('b', null, q.name),
-        h('small', null, a ? `${many(a.live, 'channel')}, ${many(a.movie, 'movie')}, ${many(a.series, 'show')}. Updated ${new Date(a.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.` : status.loading ? 'Loading…' : 'Not loaded yet.'),
+        h('small', null, a ? `${many(a.live, 'channel')}${a.slim ? '' : `, ${many(a.movie, 'movie')}, ${many(a.series, 'show')}`}. Updated ${new Date(a.at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.` : status.loading ? 'Loading…' : 'Not loaded yet.'),
         acc && h('small', null, [acc.expires && `Subscription ends ${new Date(acc.expires).toLocaleDateString()}`, acc.max && `${acc.max} connection${acc.max > 1 ? 's' : ''} allowed`].filter(Boolean).join('. ')),
         e && h('small.bad', null, e)), h('button.btn', { onclick: () => x.editSource(q) }, 'Edit'));
     };
@@ -211,6 +213,7 @@ const makeSettings = (x) => {
       return card('Trakt', h('div.set', null, label(`Connected as ${t.user}`, t.error ? `Last try failed: ${t.error}` : t.at ? `Last checked ${ago(t.at)}. Checks again every 15 minutes.` : about),
         h('div.row', null, h('button.btn.traktsync', { onclick: async (e) => { e.target.disabled = true; try { apply(await call('trakt:sync')); toast('Up to date with Trakt'); } catch (err) { toast(err.message); } draw(); } }, 'Sync now'),
           h('button.btn', { onclick: async () => { apply(await call('trakt:off')); draw(); } }, 'Disconnect'))),
+        toggle('sharePicks', 'Same source on every device', 'Resume plays the source you last used, even if that was on another device. File names are kept on a private list called Homestand in your Trakt account.', () => { if (S().settings.sharePicks) call('trakt:sync').then(apply).catch(() => {}); }),
         !TV && !t.built && keysRow(true));
     }
     if (t.keys) return card('Trakt', h('div.set', null, label('Connect to Trakt', about), h('button.btn.primary', { onclick: traktSheet }, 'Connect')), !TV && !t.built && keysRow(true));
@@ -246,8 +249,14 @@ const makeSettings = (x) => {
     const b = await call('boot').catch(() => null);
     if (b) apply(b);
     if (d.signedOut) toast('Trakt signed this device out. Connect again in Settings.');
-    if (d.synced) App.refresh();
+    if (d.synced || d.lists) redraw();
   });
+  // Not underneath a video or an open title: once that's closed.
+  let owed = 0;
+  function redraw() {
+    clearTimeout(owed);
+    if (Player.isFull() || document.querySelector('.details, dialog[open]')) owed = setTimeout(redraw, 1500); else App.refresh();
+  }
 
   // ---- page ----
   let at = 'look';

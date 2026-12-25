@@ -135,7 +135,8 @@ function nextPage(url) {
 const looksCut = (n) => n >= 1000 && n % 1000 === 0;
 const MAX_PAGES = 500;
 
-async function loadM3U(src, onProgress = () => {}) {
+// liveOnly: movies and shows come from somewhere else, so only channels are read.
+async function loadM3U(src, onProgress = () => {}, liveOnly = false) {
   const out = { live: [], movie: [], series: [], epgUrls: [], account: null };
   const shows = new Map();
   const seen = new Map(); // id -> item, so a title listed under several categories appears in each
@@ -143,6 +144,7 @@ async function loadM3U(src, onProgress = () => {}) {
 
   const links = src.urls.map((x) => x.url);
   for (const { url: first, kind = 'auto' } of src.urls) {
+    if (liveOnly && (kind === 'movie' || kind === 'series')) continue;
     let url = first;
     for (let page = 1; page <= MAX_PAGES; page++) {
       const before = total;
@@ -214,6 +216,7 @@ async function loadM3U(src, onProgress = () => {}) {
     }
     seen.set(id, null);
     total++;
+    if (liveOnly && type !== 'live') return;
     if (type === 'live') {
       out.live.push({ id, name: e.name, logo: e.logo, cat, epg: e.tvgId, url: e.url });
       seen.set(id, out.live[out.live.length - 1]);
@@ -255,7 +258,7 @@ async function xtreamCall(src, action, params = '') {
   catch { throw new Error(`${xtreamBase(src)} isn't answering like an Xtream server`); }
 }
 
-async function loadXtream(src, onProgress = () => {}) {
+async function loadXtream(src, onProgress = () => {}, liveOnly = false) {
   const info = await xtreamCall(src, '');
   const u = info && info.user_info;
   if (!u || Number(u.auth) === 0) throw new Error('The server rejected that username and password.');
@@ -269,11 +272,11 @@ async function loadXtream(src, onProgress = () => {}) {
   const lc = await cats('get_live_categories');
   const ls = await arr('get_live_streams');
   onProgress(ls.length);
-  const mc = await cats('get_vod_categories');
-  const ms = await optional('get_vod_streams');
+  const mc = liveOnly ? new Map() : await cats('get_vod_categories');
+  const ms = liveOnly ? [] : await optional('get_vod_streams');
   onProgress(ls.length + ms.length);
-  const sc = await cats('get_series_categories');
-  const ss = await optional('get_series');
+  const sc = liveOnly ? new Map() : await cats('get_series_categories');
+  const ss = liveOnly ? [] : await optional('get_series');
   onProgress(ls.length + ms.length + ss.length);
 
   const inOrder = (list, map) => {
@@ -334,7 +337,7 @@ async function xtreamEpisodes(src, seriesId, xid) {
   }).sort((a, b) => a.s - b.s || a.e - b.e);
 }
 
-const loadSource = (src, cb) => (src.type === 'xtream' ? loadXtream(src, cb) : loadM3U(src, cb));
+const loadSource = (src, cb, liveOnly) => (src.type === 'xtream' ? loadXtream(src, cb, liveOnly) : loadM3U(src, cb, liveOnly));
 
 module.exports = {
   setQuiet: (ms) => { QUIET = ms; }, // for tests

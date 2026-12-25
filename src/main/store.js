@@ -20,6 +20,7 @@ const DEFAULTS = {
   subWhen: '',           // when they come on by themselves: always (empty), 'foreign' for sound in another language, or 'off'
   subSize: 100, subLine: -3, subColor: '#ffffff', subBack: '#000000a6', subOutline: '', subBold: true,
   zoom: 1,
+  light: false,          // PC: 'Lower usage', for modest computers: less video kept in memory, and artwork that stays still
   blurNew: false,        // blur pictures of episodes not watched yet
   pauseMin: false,       // pause when the window is minimized
   autoTrailer: '',       // play trailers while browsing: off (empty), 'muted' or 'sound'
@@ -35,6 +36,9 @@ const DEFAULTS = {
   guideBackup: true,     // fill holes in the provider's TV guide from a free US one
   skipLookup: true,      // ask IntroDB where an episode's intro and recap are
   liveRewind: true,      // PC: keep the last half hour of a live channel on disk, to pause and rewind it (rewind.js)
+  sourceOrder: 'best',   // how an add-on's sources are listed: 'best' picture first, 'easy' to play first (rank.js), or 'addon', its own order
+  sharePicks: null,      // keep the source last played for each title on a private Trakt list: true, false, or null: only if there is one
+  smooth: true,          // TV: carry on with a lighter copy when the one playing stutters
   introListen: true,     // recognise intros by their sound (heard.js)
   introAhead: true,      // learn a new show's intro from its next episodes, in the background (ahead.js)
   area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
@@ -118,6 +122,20 @@ function setProgress(entry) {
   }
   saveState();
 }
+// How long each title was really watched, by month: a few hundred bytes a month. For looking back on the year.
+let lastPart = null; // { key, pos, at }
+function watchedFor({ key, ref, pos }) {
+  const now = Date.now();
+  const was = lastPart;
+  lastPart = { key, pos, at: now };
+  if (!was || was.key !== key || ref.kind === 'live') return;
+  const s = Math.min(pos - was.pos, (now - was.at) / 1000 * 2); // a skip forward isn't watching; twice the time allows for a faster speed
+  if (!(s > 0) || pos - was.pos > (now - was.at) / 1000 * 2 + 5) return;
+  const t = getState().time || (getState().time = {});
+  const m = new Date(now).toISOString().slice(0, 7);
+  const id = ref.show || ref.id;
+  (t[m] || (t[m] = {}))[id] = Math.round((t[m][id] || 0) + s);
+}
 // Adds imported titles. Anything watched here more recently is left as it is.
 function merge(entries, { library, likes }) {
   const st = getState();
@@ -182,4 +200,4 @@ function addRecent(id) {
   saveState();
 }
 
-module.exports = { DEFAULTS, load, save, getState, saveState, toggleFav, setProgress, removeProgress, hide, setEpCount, addRecent, used, homeOrder, rate, merge, file };
+module.exports = { DEFAULTS, load, save, getState, saveState, toggleFav, setProgress, watchedFor, removeProgress, hide, setEpCount, addRecent, used, homeOrder, rate, merge, file };

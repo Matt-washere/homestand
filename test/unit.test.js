@@ -315,6 +315,50 @@ test('Trakt: watching is reported, and the sign-in is renewed once and survives 
   } finally { store.save({ trakt: was }); delete process.env.HOMESTAND_TRAKT_API; srv.close(); }
 });
 
+test('Trakt: the newest things arrive before the whole history, and a followed show keeps its next episode', async () => {
+  const now = Date.now(); const iso = (ago) => new Date(now - ago).toISOString(); const show = { title: 'Followed', year: 2020, ids: { imdb: 'tt7000001' } }; const old = { title: 'Long ago', year: 2001, ids: { imdb: 'tt7000002' } };
+  const dune = { title: 'Dune', year: 2021, runtime: 155, ids: { imdb: 'tt1160419' } }; let full = null; const asked = [];
+  const answers = { '/sync/last_activities': { movies: { a: 2 }, episodes: {} }, '/sync/playback': [{ type: 'movie', movie: dune, progress: 40, paused_at: iso(60e3) }],
+    // as Trakt answers since late 2026: which shows were watched, but not which episodes
+    '/sync/watched/shows': [{ show, plays: 2, last_watched_at: iso(30e3) }] };
+  const seen2 = { type: 'episode', watched_at: iso(30e3), show, episode: { season: 1, number: 2 } }; const long = { type: 'episode', watched_at: iso(900 * 864e5), show: old, episode: { season: 1, number: 1 } }; let lately = [seen2];
+  const srv = require('http').createServer((q, r) => { const u = new URL(q.url, 'http://x'); const p = u.pathname; const whole = p === '/sync/history' && !u.searchParams.get('start_at'); asked.push(whole ? 'whole' : p); const go = () => { r.setHeader('content-type', 'application/json'); if (whole) r.setHeader('x-pagination-page-count', 2); r.end(JSON.stringify(whole ? (u.searchParams.get('page') === '2' ? [long] : [seen2]) : p === '/sync/history' ? lately : answers[p] || [])); }; if (whole && full) full.then(go); else go(); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  process.env.HOMESTAND_TRAKT_API = 'http://127.0.0.1:' + srv.address().port;
+  const store = require('../src/main/store'); const vod = require('../src/main/vod'); const file = require.resolve('../src/main/trakt'); delete require.cache[file]; const trakt = require(file);
+  const was = store.load().trakt; const st = store.getState(); const kept = JSON.stringify([st.progress, st.hidden, st.titles]);
+  const id = vod.uid('series', 'tt7000001'), ep = (n) => vod.uid('series', 'tt7000001:1:' + n), film = vod.uid('movie', 'tt1160419'), gone = vod.uid('series', 'tt7000002');
+  try {
+    st.progress[ep(1)] = { key: ep(1), ref: { kind: 'episode', id: ep(1), show: id, s: 1, e: 1 }, pos: 1, dur: 1, ts: now - 864e5, done: true };
+    store.save({ trakt: { id: 'x'.repeat(30), last: 'older', token: { access: 'a', refresh: 'r', expires: now + 864e5 } } });
+    let go; full = new Promise((ok) => { go = ok; }); let told = 0;
+    trakt.begin((d) => { told += d.synced || 0; });
+    assert.deepEqual(await trakt.fresh, { changed: true }); // while the whole history is still on its way
+    assert.equal(st.progress[film].pos, 0.4 * 155 * 60); assert.ok(st.progress[ep(2)].done); assert.ok(!st.progress[vod.uid('series', 'tt7000002:1:1')]); assert.equal(told, 2);
+    go(); await trakt.sync();
+    assert.ok(st.progress[vod.uid('series', 'tt7000002:1:1')].done); assert.ok(st.hidden[gone], 'old history stays off Continue watching'); assert.ok(!st.hidden[id], 'a followed show stays on it');
+    const n = asked.length; await trakt.look(); assert.equal(asked.length, n, 'not again within a minute');
+    lately = [{ ...seen2, watched_at: iso(10e3), episode: { season: 1, number: 3 } }]; await trakt.sync(); assert.ok(!asked.slice(n).includes('whole'), 'the whole history once a day at most');
+    assert.ok(st.progress[ep(3)].done, 'something missed before comes in even when Trakt says nothing changed');
+    const seen = require('../src/main/seen'); const list = [1, 2, 3, 4, 5].map((e) => ({ id: ep(e), s: 1, e, soon: e === 5 ? now + 864e5 : 0 })); assert.equal(seen.unwatched(list), 1); assert.equal(seen.unwatched(list.filter((e) => e.e !== 4)), 0, 'watched elsewhere: not new'); assert.equal(seen.unwatched([{ id: 'none', s: 1, e: 1 }]), 1);
+  } finally { [st.progress, st.hidden, st.titles] = JSON.parse(kept); store.save({ trakt: was }); delete process.env.HOMESTAND_TRAKT_API; srv.close(); }
+});
+
+test('Continue watching: a show’s episodes are there at once next time, and news about them is noticed', async () => {
+  let n = 0; let eps = 2; const video = (e) => ({ id: 'mz1:1:' + e, season: 1, episode: e, name: 'Part ' + e, released: '2021-01-0' + e + 'T00:00:00Z' });
+  const srv = require('http').createServer((q, r) => { n++; setTimeout(() => { r.setHeader('content-type', 'application/json'); r.end(JSON.stringify({ meta: { id: 'mz1', type: 'series', name: 'Noted', status: 'Ended', videos: Array.from({ length: eps }, (_, i) => video(i + 1)) } })); }, 80); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const store = require('../src/main/store'); const was = store.load().addons; const f = store.file('lists.json'); fs.rmSync(f, { force: true });
+  const opened = () => { for (const x of ['vod', 'addons']) delete require.cache[require.resolve('../src/main/' + x)]; return require('../src/main/vod'); }; const key = 'a|series|mz1';
+  try {
+    store.save({ addons: [{ id: 'z', url: 'http://127.0.0.1:' + srv.address().port + '/manifest.json', manifest: { id: 'z', name: 'Z', types: ['series'], idPrefixes: ['mz'], resources: ['meta'], catalogs: [] } }] });
+    const first = await opened().listedSoon(key); assert.equal(first.eps.length, 2); assert.equal(n, 1);
+    for (let i = 0; i < 100 && !fs.existsSync(f); i++) await new Promise((ok) => setTimeout(ok, 50));
+    eps = 3; const again = opened(); let told = 0; const heard = new Promise((ok) => again.onNews(() => { told++; ok(); }));
+    const t = Date.now(); const quick = await again.listedSoon(key); assert.ok(Date.now() - t < 60); assert.deepEqual(quick, { ...first, eps: first.eps.map((e) => ({ ...e, plot: '', logo: '', streams: [] })) });
+    await heard; assert.equal((await again.listedSoon(key)).eps.length, 3); assert.equal(told, 1);
+  } finally { store.save({ addons: was }); fs.rmSync(f, { force: true }); srv.close(); opened(); }
+});
 test('live TV kept for rewinding: reads back what was fed, forgets the oldest, and cleans up', async () => {
   const { spawnSync } = require('child_process'); const fs = require('fs'); const path = require('path');
   const rw = require('../src/main/rewind'); const { initLength } = require('../src/renderer/boxes');
@@ -501,4 +545,93 @@ test('finished titles go to Watched, and a show comes back with a new season', a
   assert.deepEqual((await seen.sweep(list, () => false)).back, ['w']); assert.equal(st.fav.series[0], 'w'); delete st.progress['w1:1']; st.fav.series.shift();
   st.looked.x.at = 0; assert.deepEqual(await seen.sweep(list, () => false), { n: 0, back: [] }); assert.ok(st.fav.series.includes('x'));
   saw('m2', '', now); store.save({ moveSeen: false }); seen.movies(); assert.ok(st.seen.m2 && st.fav.movie.includes('m2')); store.save({ moveSeen: true }); seen.forget('m2'); seen.movies(); assert.ok(!st.seen.m2, 'marked unwatched');
+});
+
+test('a TV with add-ons reads only channels, keeps what was watched, and reads the rest when asked to', async () => {
+  const { spawnSync } = require('node:child_process'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homestand-slim-'));
+  const run = `
+    const Module = require('module'); const load = Module._load; Module._load = (r, ...a) => (r === 'electron' ? { app: { getPath: () => ${JSON.stringify(dir)} }, safeStorage: { isEncryptionAvailable: () => false } } : load(r, ...a));
+    const store = require('./src/main/store'), catalog = require('./src/main/catalog'), hits = [], out = [];
+    const list = { '/live': '#EXTM3U\\n#EXTINF:-1,ESPN\\nhttp://h/live/1.ts\\n', '/movies': '#EXTM3U\\n#EXTINF:-1,Heat (1995)\\nhttp://h/1.mkv\\n#EXTINF:-1,Jaws (1975)\\nhttp://h/2.mkv\\n', '/auto': '#EXTM3U\\n#EXTINF:-1,CNN\\nhttp://h/live/2.ts\\n#EXTINF:-1,Alien (1979)\\nhttp://h/3.mkv\\n' };
+    const srv = require('http').createServer((q, s) => { hits.push(q.url); s.end(list[q.url] || ''); }).listen(0, '127.0.0.1', async () => {
+      const at = 'http://127.0.0.1:' + srv.address().port; const say = () => { const c = catalog.counts(); out.push([c.live, c.movie, hits.splice(0).filter((x) => list[x]).join()]); };
+      store.save({ vodMode: 'playlist', guideBackup: false, fetchInfo: false, sources: [{ id: 'cccc3333', type: 'm3u', name: 'P', urls: [['/live', 'live'], ['/movies', 'movie'], ['/auto', 'auto']].map(([u, kind]) => ({ url: at + u, kind })) }] });
+      await catalog.refresh(false); say();
+      const heat = catalog.all('movie').find((x) => x.name === 'Heat').id; store.getState().progress[heat] = { ref: { kind: 'movie', id: heat } };
+      store.save({ vodMode: 'addons' }); await catalog.refresh(false); say();
+      await catalog.refresh(true); say(); out.push(catalog.all('movie').map((x) => x.name).join());
+      store.save({ vodMode: 'playlist' }); await catalog.refresh(false); say();
+      console.log(JSON.stringify(out)); process.exit();
+    });`;
+  const r = spawnSync(process.execPath, ['-e', run], { cwd: path.join(__dirname, '..'), env: { ...process.env, HOMESTAND_SLIM: '1' }, encoding: 'utf8', timeout: 20000 });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(JSON.parse(r.stdout || JSON.stringify(r.stderr)), [[2, 3, '/live,/movies,/auto'], [2, 1, ''], [2, 1, '/live,/auto'], 'Heat', [2, 3, '/live,/movies,/auto']]);
+});
+
+test('sources: a good picture that many use in a sensible size comes first when that’s chosen', () => {
+  const rank = require('../src/main/rank'); const s = (name, text, o = {}) => ({ how: 'play', name, text, ...o }); const names = (l) => rank.easy(l).map((x) => x.name);
+  assert.deepEqual(names([s('A 4K', '👤 90 💾 9 GB'), s('A 1080p', '👤 90 💾 3.4 GB'), s('A 480p', '👤 90 💾 300 MB'), s('A 1080p tiny', '👤 90 💾 90 MB')]).slice(0, 2), ['A 1080p', 'A 4K']);
+  assert.deepEqual(names([s('1080p few', '👤 2 💾 2 GB'), s('1080p many', '👤 900 💾 2 GB')]), ['1080p many', '1080p few']);
+  assert.deepEqual(names([s('1080p big', '💾 6 GB'), s('1080p small', '💾 2 GB')]), ['1080p small', '1080p big']); assert.equal(names([s('720p', '700 MB'), s('1080p', '1.5 GB')])[0], '1080p');
+  assert.equal(names([s('1080p', 'Film.2026.HDCAM.1080p 2 GB'), s('480p', '900 MB')])[0], '480p'); assert.equal(names([s('[RD download] 1080p', '2 GB'), s('[RD+] 720p', '1 GB')])[0], '[RD+] 720p');
+  assert.deepEqual(names([s('P2P 1080p', '👤 9999 1 GB', { how: '' }), s('480p', '400 MB'), s('480p b', '400 MB')]), ['480p', '480p b', 'P2P 1080p']);
+  assert.deepEqual(names([s('𝟒𝐊 𝐔𝐇𝐃', '8.37 GB'), s('𝐅𝐇𝐃', '3.6 GB'), s('𝐅𝐇𝐃 small', '561.17 MB'), s('𝐅𝐇𝐃 good', '1.91 GB')]).slice(0, 2), ['𝐅𝐇𝐃 good', '𝐅𝐇𝐃'], 'decorative letters are read');
+  assert.equal(names([s('1080p', '👤 99 💾 561 MB'), s('1080p b', '👤 624 💾 1.6 GB')])[0], '1080p b', 'not squeezed to bits');
+  assert.equal(names([s('1080p', '', { size: 9e9 }), s('1080p b', '', { size: 2e9 })])[0], '1080p b'); assert.equal(rank.users('👤 1,204 💾 2 GB'), 1204); assert.equal(rank.users('Seeders: 12'), 12); assert.equal(rank.users('2 GB'), -1);
+});
+test('a show heard of before never waits for an answer, however often it’s asked about', async () => {
+  const addons = require('../src/main/addons'); const vod = require('../src/main/vod'); const store = require('../src/main/store'); const file = store.file('lists.json'); const key = 'a|series|zzslow'; const real = addons.able; let free; let asked = 0;
+  addons.able = () => { asked++; return []; };
+  vod.quietly(new Promise((ok) => { free = ok; }));
+  try {
+    vod.savedLists()[key] = { at: Date.now(), m: { status: '', videos: [{ id: 'zzslow:1:1', season: 1, episode: 1, name: 'One', released: '2020-01-01' }] } };
+    for (let i = 0; i < 3; i++) assert.equal((await Promise.race([vod.listedSoon(key), new Promise((ok) => setTimeout(ok, 300, { eps: [] }))])).eps.length, 1);
+    assert.equal(asked, 0, 'nothing is asked while the app is opening'); free(); await new Promise((ok) => setTimeout(ok, 20)); assert.equal(asked, 1, 'then once');
+  } finally { addons.able = real; delete vod.savedLists()[key]; fs.rmSync(file, { force: true }); }
+});
+test('Trakt: the source last played on one device is known on the others', async () => {
+  let lists = []; let stamp = 1; const calls = []; const json = (r, o, c = 200) => { r.statusCode = c; r.setHeader('content-type', 'application/json'); r.end(JSON.stringify(o)); };
+  const srv = require('http').createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }).on('end', () => { const p = q.url.split('?')[0]; if (p.includes('/lists')) calls.push(q.method); if (p === '/sync/last_activities') return json(r, { movies: {}, episodes: {}, lists: { updated_at: 't' + stamp } }); if (!p.includes('/lists')) return json(r, []);
+    if (q.method === 'GET') return json(r, lists); stamp++; const j = JSON.parse(b); if (q.method === 'POST') { lists.push({ ...j, ids: { trakt: 7 } }); return json(r, lists.at(-1), 201); } Object.assign(lists.find((l) => p.endsWith('/' + l.ids.trakt)), j); json(r, lists[0]); }); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); process.env.HOMESTAND_TRAKT_API = 'http://127.0.0.1:' + srv.address().port;
+  const store = require('../src/main/store'); const vod = require('../src/main/vod'); const file = require.resolve('../src/main/trakt'); const device = () => { delete require.cache[file]; return require(file); };
+  const was = [store.load().trakt, store.load().sharePicks]; const st = store.getState(); const kept = JSON.stringify([st.progress, st.picks]); const film = 'a|movie|tt1160419', show = 'a|series|tt5875444', ep = show + ':5:2'; const key = { id: 'x'.repeat(30), last: 'older', token: { access: 'a', refresh: 'r', expires: Date.now() + 864e5 } };
+  const dune = { addon: 'addon001', video: film, file: 'Dune "Part" One {2021} É.mkv', group: 'files|4k' };
+  try {
+    st.progress = { [ep]: { ts: 5000e3, ref: { id: ep, show } } }; st.picks = { [film]: { ...dune, at: 9000e3 }, [show]: { addon: 'b', video: ep, file: 'E2.mkv', group: 'g' } };
+    store.save({ trakt: key, sharePicks: null }); await device().sync(); assert.equal(lists.length, 0, 'no list is made unasked');
+    store.save({ trakt: key, sharePicks: true }); await device().sync(); assert.equal(lists.length, 1); assert.equal(lists[0].privacy, 'private'); assert.ok(!/https?:/.test(lists[0].description));
+    // the other device: no list setting, an older choice for the show, none for the film
+    st.picks = { [show]: { addon: 'b', video: show + ':5:1', file: 'E1.mkv', group: 'g' } }; st.progress = {}; store.save({ trakt: { ...key, lists: '' }, sharePicks: null }); const pc = device(); await pc.sync();
+    assert.deepEqual(st.picks[film], { ...dune, at: 9000e3 }); assert.equal(st.picks[show].file, 'E2.mkv'); assert.equal(store.load().sharePicks, true, 'it joins in');
+    let n = calls.length; await pc.sync(); await pc.sync(); assert.ok(calls.length - n <= 1, 'the list is read only when it changed');
+    st.picks[film] = { ...dune, file: 'Other.mkv', at: 9500e3 }; await pc.sync(); assert.equal(pc.readPicks(lists[0].description).get(film).file, 'Other.mkv'); assert.equal(lists.length, 1);
+    store.save({ sharePicks: false }); n = calls.length; st.picks[film].at = 9900e3; await pc.sync(); assert.equal(calls.length, n, 'off is off');
+    assert.equal(pc.readPicks('junk {').size, 0); assert.equal(pc.readPicks('{"movie|tt1":[1,2]}').size, 0); assert.ok(pc.writePicks(new Map(Array.from({ length: 90 }, (_, i) => ['a|movie|tt' + i, { ...dune, at: (i + 1) * 1000 }]))).includes('tt89'));
+  } finally { [st.progress, st.picks] = JSON.parse(kept); store.save({ trakt: was[0], sharePicks: was[1] }); delete process.env.HOMESTAND_TRAKT_API; srv.close(); }
+});
+test('a source chosen on another device is found again, even from an add-on set up differently', async () => {
+  const addons = require('../src/main/addons'); const vod = require('../src/main/vod'); const store = require('../src/main/store'); const real = [addons.able, addons.all, addons.ask]; const id = 'a|movie|ttpick1'; const st = store.getState(); let end;
+  const srv = require('http').createServer((q, r) => { end = q.url; r.writeHead(206, { 'content-range': 'bytes 0-0/99' }); r.end('x'); }); await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); const B = 'http://127.0.0.1:' + srv.address().port;
+  const s = (n) => ({ name: '4k', url: B + '/' + n, behaviorHints: { filename: n + '.mkv' } });
+  addons.all = addons.able = () => [{ id: 'one', manifest: { name: 'One' } }, { id: 'two', manifest: { name: 'Two' } }]; addons.ask = async (a) => ({ streams: a.id === 'one' ? [s('a'), s('b')] : [s('c'), s('d')] });
+  try {
+    st.picks[id] = { addon: 'two', video: id, file: 'd.mkv', group: '' }; await vod.resolve({ kind: 'movie', id }); assert.equal(end, '/d');
+    st.picks[id] = { addon: 'gone', video: id, file: 'b.mkv', group: '' }; assert.equal((await vod.resolve({ kind: 'movie', id })).pick.addon, 'one'); assert.equal(end, '/b');
+    st.picks[id] = { addon: 'gone', video: id, file: 'nowhere.mkv', group: 'x' }; await assert.rejects(vod.resolve({ kind: 'movie', id }), /PICK_SOURCE/);
+  } finally { [addons.able, addons.all, addons.ask] = real; delete st.picks[id]; srv.close(); }
+});
+test('sources: the sharpest first in small, popular files, then a step down, then the rest', () => {
+  const rank = require('../src/main/rank'); const s = (name, text, o = {}) => ({ how: 'play', name, text, ...o }); const l = [
+    s('1080p a', '👤 900 💾 2 GB'), s('4k huge', '👤 500 💾 60 GB'), s('4k mid', '👤 40 💾 9 GB'), s('4k good', '👤 700 💾 6 GB'), s('4k good again', '👤 1 💾 6 GB'), s('4k small', '👤 50 💾 5 GB'), s('4k tiny', '👤 9 💾 0.6 GB'), s('720p', '💾 1 GB'),
+    s('4k polish', 'Lektor Polish 💾 6 GB'), s('4k cam', 'HDCAM 💾 6 GB'), s('4k trailer', '💾 3 GB ⏱️ 3m:14s'), s('4k p2p', '👤 9999 💾 6 GB', { how: '' })];
+  const names = rank.best(l, 2).map((x) => x.name);
+  assert.deepEqual(names.slice(0, 7), ['4k good', '4k small', '4k mid', '1080p a', '4k good again', '4k huge', '720p']); assert.equal(names.at(-1), '4k p2p'); assert.equal(names.length, l.length);
+  assert.equal(rank.best([s('4k', 'ʟᴀɴɢ • Multi 🇬🇧 / 🇫🇷 5 GB'), s('1080p', '2 GB')], 2)[0].name, '4k'); assert.deepEqual(rank.best([], 2), []);
+  const by = (n) => l.find((x) => x.name === n); assert.equal(rank.lighter(l, by('4k huge'), 2).x.name, '4k good', 'as sharp, but smaller');
+  assert.equal(rank.lighter(l, by('4k good'), 2).x.name, '1080p a', 'nothing much smaller in 4K'); assert.equal(rank.lighter(l, by('4k huge'), 2, 0, true).x.name, '1080p a', 'a step down the second time'); assert.equal(rank.lighter([by('720p')], by('720p'), 2), null);
+});
+test('time watched is counted by month, and skipping isn’t', () => {
+  const store = require('../src/main/store'); const st = store.getState(); const was = st.time; const real = Date.now; let now = Date.UTC(2027, 0, 5); Date.now = () => now; const see = (pos, sec, kind = 'movie') => { now += sec * 1000; store.watchedFor({ key: 'm1', ref: { kind, id: 'm1' }, pos }); };
+  try { delete st.time; see(0, 0); see(10, 10); see(20, 10); see(3000, 10); see(3010, 10); see(5, 10); see(15, 10); see(25, 10, 'live'); assert.deepEqual(st.time, { '2027-01': { m1: 40 } }); } finally { Date.now = real; if (was) st.time = was; else delete st.time; }
 });

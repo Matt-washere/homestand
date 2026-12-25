@@ -108,5 +108,13 @@ async function run(episodes, own, again) {
   }
   return { n, back };
 }
+// How many episodes are out after the last one watched, here or on another device.
+function unwatched(eps) {
+  const { progress } = store.getState();
+  const out = eps.filter((e) => e.s > 0 && !e.soon && !e.tba);
+  let n = 0;
+  while (n < out.length && !(progress[out[out.length - 1 - n].id] || {}).done) n++;
+  return n;
+}
 const caughtUp = (id) => !!(store.getState().looked[id] || {}).up;
-module.exports = { SOON, finished, since, mark, forget, check, movies, sweep, caughtUp };
+module.exports = { SOON, finished, since, mark, forget, check, movies, sweep, unwatched, caughtUp };
