@@ -18,17 +18,24 @@ const keys = () => { const t = cfg(); return t.id ? { id: t.id, secret: t.secret
 const signed = (k, o) => (k.secret ? { ...o, client_secret: k.secret } : o);
 const keep = (patch) => store.save({ trakt: { ...cfg(), ...patch } });
 let tell = () => {};
+// Waiting for Trakt can outlast a profile's turn. Whatever comes back after that isn't for the one watching now.
+const still = (me) => { if (store.getState() !== me) throw Object.assign(new Error('Someone else is watching now.'), { switched: true }); };
 
 async function ask(path, { method = 'GET', body, auth = true, pages } = {}) {
   const k = keys();
+  const me = store.getState();
   if (!k) throw new Error('Add your Trakt Client ID first.');
   const headers = { 'Content-Type': 'application/json', 'trakt-api-version': '2', 'trakt-api-key': k.id, 'User-Agent': 'Homestand' };
   if (auth) headers.Authorization = `Bearer ${await token()}`;
+  still(me);
   const r = await fetch(API + path, { method, headers, body: body && JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+  still(me);
   if (r.status === 401 && auth) { keep({ token: null }); tell({ signedOut: true }); throw new Error('Trakt signed this device out. Connect again in Settings.'); }
   if (!r.ok) throw Object.assign(new Error(`Trakt answered ${r.status}`), { status: r.status });
   if (pages) pages.count = +r.headers.get('x-pagination-page-count') || 1;
-  return r.status === 204 ? null : r.json().catch(() => null);
+  const j = r.status === 204 ? null : await r.json().catch(() => null);
+  still(me);
+  return j;
 }
 // Everything finished since then (or ever), newest first. It comes 250 at a time.
 async function finished(since) {
@@ -49,14 +56,22 @@ async function token() {
 }
 async function renew(t) {
   const k = keys();
+  const me = store.getState();
+  const who = store.who();
   const r = await fetch(API + '/oauth/token', { method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(20000),
     body: JSON.stringify(signed(k, { refresh_token: t.refresh, client_id: k.id, redirect_uri: REDIRECT, grant_type: 'refresh_token' })) });
   if (r.status === 429 || r.status >= 500) throw new Error(`Trakt answered ${r.status}`); // its trouble, not the sign-in's: try again later
-  if (!r.ok) { keep({ token: null }); tell({ signedOut: true }); throw new Error('Trakt signed this device out. Connect again in Settings.'); }
-  return save(await r.json()).access;
+  if (!r.ok) { still(me); keep({ token: null }); tell({ signedOut: true }); throw new Error('Trakt signed this device out. Connect again in Settings.'); }
+  const j = await r.json();
+  if (store.who() === who) return save(j).access;
+  // The old sign-in is used up, so the new one has to be kept for the one it belongs to.
+  const { trakts } = store.load();
+  if (trakts && trakts[who]) store.save({ trakts: { ...trakts, [who]: { ...trakts[who], trakt: { ...trakts[who].trakt, token: tokenOf(j) } } } });
+  return still(me);
 }
+const tokenOf = (j) => ({ access: j.access_token, refresh: j.refresh_token, expires: ((j.created_at || Date.now() / 1000) + (j.expires_in || 7776000)) * 1000 });
 function save(j) {
-  const t = { access: j.access_token, refresh: j.refresh_token, expires: ((j.created_at || Date.now() / 1000) + (j.expires_in || 7776000)) * 1000 };
+  const t = tokenOf(j);
   keep({ token: t });
   return t;
 }
@@ -84,9 +99,13 @@ async function wait() {
     if (!r || r.status === 400) continue; // not entered yet
     if (r.status === 429) { d.every += 1000; continue; }
     if (r.status !== 200) { device = null; throw new Error({ 401: k.secret ? 'Trakt didn’t accept the Client Secret.' : 'Trakt wants a Client Secret for this app.', 404: 'That code wasn’t recognised.', 409: 'That code was already used.', 410: 'The code ran out. Try again.', 418: 'Access was denied on Trakt.' }[r.status] || `Trakt answered ${r.status}`); }
-    save(await r.json());
+    const j = await r.json();
+    if (device !== d) break;
+    save(j);
     device = null;
+    const mine = store.getState();
     const me = await ask('/users/settings').catch(() => null);
+    still(mine);
     keep({ user: (me && me.user && (me.user.name || me.user.username)) || 'your account', last: '' });
     sync(true).catch(() => {});
     return cfg().user;
@@ -98,7 +117,9 @@ function cancel() { device = null; }
 async function disconnect() {
   const t = cfg().token;
   const k = keys();
+  const me = store.getState();
   if (t && k) await fetch(API + '/oauth/revoke', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(signed(k, { token: t.access, client_id: k.id })), signal: AbortSignal.timeout(10000) }).catch(() => {});
+  still(me);
   keep({ token: null, user: '', last: '', lists: '' });
   sentAt = 0;
 }
@@ -136,7 +157,8 @@ function stopped() { if (playing) { scrobble('stop', playing); playing = null; }
 let queue = Promise.resolve();
 function scrobble(what, p) {
   const body = { ...p.body, progress: Math.round(p.pct * 100) / 100 };
-  queue = queue.then(() => ask(`/scrobble/${what}`, { method: 'POST', body })).catch(() => {});
+  const me = store.getState();
+  queue = queue.then(() => still(me) || ask(`/scrobble/${what}`, { method: 'POST', body })).catch(() => {});
 }
 // Marked as watched or not by hand.
 function marked(refs, yes, imdbOf) {
@@ -172,6 +194,7 @@ function sync(force) {
   return mine.done;
 }
 async function run(force) {
+  const me = store.getState();
   try {
     const { last, good, deep, all } = cfg();
     // What's newest is small and comes first, all asked for together: where things were stopped, and what was finished lately.
@@ -193,6 +216,7 @@ async function run(force) {
     await picks;
     return { changed: n + more > 0, n: n + more };
   } catch (e) {
+    if (e.switched || store.getState() !== me) throw e;
     keep({ at: Date.now(), error: e.message });
     throw e;
   }
@@ -270,7 +294,9 @@ async function doShare(lists) {
   const want = store.load().sharePicks;
   if (!on() || want === false) return 0;
   const { picks } = store.getState();
-  const mine = Object.entries(picks).filter(([k, p]) => p && p.addon && k.startsWith('a|'));
+  const orders = require('./orders'); // the watch orders they follow are kept there too
+  const theirs = new Map(orders.out());
+  const mine = [...Object.entries(picks).filter(([k, p]) => p && p.addon && k.startsWith('a|')), ...theirs];
   const due = mine.some(([, p]) => chosenAt(p) > sentAt);
   if (lists ? lists === cfg().lists && !due : !due) return 0;
   const list = ((await ask('/users/me/lists')) || []).find((l) => l && l.name === LIST && l.privacy === 'private');
@@ -278,10 +304,13 @@ async function doShare(lists) {
   if (list && !want) store.save({ sharePicks: true });
   const all = readPicks(list && list.description);
   let n = 0;
-  for (const [k, p] of all) if (p.at > (picks[k] ? chosenAt(picks[k]) : 0) + 999) { picks[k] = p; n++; }
+  for (const [k, p] of all) {
+    if (k.startsWith(orders.PRE)) { if (p.at > ((theirs.get(k) || {}).at || 0) + 999 && orders.take(k, p)) { theirs.delete(k); n++; } }
+    else if (p.at > (picks[k] ? chosenAt(picks[k]) : 0) + 999) { picks[k] = p; n++; }
+  }
   if (n) store.saveState();
   let more = false;
-  for (const [k, p] of mine) { const at = chosenAt(p); if (at && picks[k] === p && at > ((all.get(k) || {}).at || 0) + 999) { all.set(k, { ...p, at }); more = true; } }
+  for (const [k, p] of mine) { const at = chosenAt(p); if (at && (picks[k] || theirs.get(k)) === p && at > ((all.get(k) || {}).at || 0) + 999) { all.set(k, { ...p, at }); more = true; } }
   if (!list) await ask('/users/me/lists', { method: 'POST', body: { name: LIST, description: writePicks(all), privacy: 'private', display_numbers: false, allow_comments: false } });
   else if (more) await ask('/users/me/lists/' + list.ids.trakt, { method: 'PUT', body: { description: writePicks(all) } });
   sentAt = Math.max(sentAt, ...mine.map(([, p]) => chosenAt(p)));
@@ -301,7 +330,7 @@ async function look() {
   if (!on() || Math.abs(Date.now() - looked) < 60e3) return;
   looked = Date.now();
   for (const wait of [1500, 3000, 6000, 12000, 0]) {
-    try { await sync(); return; } catch (e) { if (e.status || !on() || !wait) return; }
+    try { await sync(); return; } catch (e) { if (e.status || e.switched || !on() || !wait) return; }
     await new Promise((ok) => setTimeout(ok, wait));
   }
 }
@@ -312,4 +341,20 @@ function begin(send) {
   setInterval(() => sync().catch(() => {}), 15 * 60e3).unref?.();
 }
 
-module.exports = { start, wait, cancel, disconnect, status, progress, stopped, marked, sync, begin, look, fresh, item, picked, readPicks, writePicks };
+// ---- profiles (profiles.js) ----
+// Before someone else's turn: says where this one stopped, and waits a little for that to arrive.
+async function leave() {
+  cancel();
+  stopped();
+  clearTimeout(shareT);
+  await Promise.race([Promise.all([queue, renewing]).catch(() => {}), new Promise((ok) => setTimeout(ok, 4000))]);
+}
+function arrive() {
+  playing = going = renewing = null;
+  queue = Promise.resolve();
+  shared = Promise.resolve();
+  sentAt = looked = 0;
+  look();
+}
+
+module.exports = { leave, arrive, start, wait, cancel, disconnect, status, progress, stopped, marked, sync, begin, look, fresh, item, picked, readPicks, writePicks };

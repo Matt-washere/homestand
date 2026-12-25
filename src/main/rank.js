@@ -89,6 +89,16 @@ function lighter(list, now, hours, bytes, down) {
   const under = ok.filter((a) => a.tier < me.tier && a.tier >= 1);
   return under.length ? top(under.filter((a) => a.tier === Math.max(...under.map((b) => b.tier)))) : null;
 }
+// What to try after copies that wouldn't open (tried): no sharper than the last of those and not much bigger, as that may
+// have been chosen for a reason, then whatever else there is. Never one that would have to be fetched first.
+function after(list, tried, hours) {
+  const bad = list.filter((x) => tried.has(x.file || x.text || x.name));
+  const ok = best(list.filter((x) => !bad.includes(x)), hours).filter((x) => !facts(x, hours).poor);
+  const was = bad.length && facts(bad[bad.length - 1], hours);
+  const like = was && ok.filter((x) => { const f = facts(x, hours); return f.tier <= was.tier && (!was.bytes || !f.bytes || f.bytes < was.bytes * 1.4); });
+  const same = like && like.filter((x) => facts(x, hours).tier === was.tier);
+  return (same && same[0]) || (like && like[0]) || ok[0] || null;
+}
 // Equal ones stay in the add-on's own order.
 const easy = (list, hours) => list.map((x, i) => ({ x, i, n: score(x, hours) })).sort((a, b) => b.n - a.n || a.i - b.i).map(({ x }) => x);
-module.exports = { best, easy, lighter, facts, score, users };
+module.exports = { best, easy, lighter, after, facts, score, users };

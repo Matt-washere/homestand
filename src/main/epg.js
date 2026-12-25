@@ -56,6 +56,8 @@ function otherLookup(channels, stations) {
   return { ids: new Map(), names, name: stations ? callSign : netName };
 }
 
+// A piece cut from a string keeps the whole string in memory, here the guide file. This makes it one of its own.
+const own = (s) => (s.length > 12 ? (' ' + s).slice(1) : s);
 const BLANK = /^(no (information|info|data|programm?e?s?|epg|guide)\b.*|to be announced|tba|)$/i;
 const attr = (tag, n) => (tag.match(new RegExp(n + '="([^"]*)"')) || [])[1] || '';
 async function loadGuide(url, src, look, into) {
@@ -98,7 +100,7 @@ async function loadGuide(url, src, look, into) {
       if (BLANK.test(t)) continue; // leaves room for another guide to fill in
       const st = decode((body.match(/<sub-title[^>]*>([\s\S]*?)<\/sub-title>/) || [])[1] || '');
       const d = decode((body.match(/<desc[^>]*>([\s\S]*?)<\/desc>/) || [])[1] || '').slice(0, 300);
-      const prog = { s, e, t: st && st !== t ? `${t}: ${st}` : t, d };
+      const prog = { s, e, t: own(st && st !== t ? `${t}: ${st}` : t), d: own(d) };
       for (const k of keys) { if (!into.has(k)) into.set(k, []); into.get(k).push(prog); }
     }
     if (at) buf = buf.slice(at);

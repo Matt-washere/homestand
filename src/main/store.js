@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const DEFAULTS = {
   sources: [],
   addons: [],            // [{ id, url, manifest }]
+  servers: [],           // their own Jellyfin and Plex servers (servers.js)
   vodMode: '',           // where movies and shows come from: 'playlist' or 'addons'; empty until chosen
   fetchInfo: true,       // look up descriptions/artwork when the playlist has none
   surround: false,       // keep 5.1 instead of mixing to stereo
@@ -35,9 +36,15 @@ const DEFAULTS = {
   backupLinks: true,     // put playlist logins and add-on links in backups
   guideBackup: true,     // fill holes in the provider's TV guide from a free US one
   skipLookup: true,      // ask IntroDB where an episode's intro and recap are
+  updates: true,         // look for new versions by itself, and offer them
   liveRewind: true,      // PC: keep the last half hour of a live channel on disk, to pause and rewind it (rewind.js)
   sourceOrder: 'best',   // how an add-on's sources are listed: 'best' picture first, 'easy' to play first (rank.js), or 'addon', its own order
   sharePicks: null,      // keep the source last played for each title on a private Trakt list: true, false, or null: only if there is one
+  peeks: true,           // PC: small pictures over the position bar
+  tryNext: true,         // an add-on's source that won't open: go on to another one by itself
+  profiles: [],          // the people who watch here, once there's more than one: [{ id, name, color }] (profiles.js)
+  profile: 'main',       // whose turn it is
+  askWho: true,          // ask that as the app opens
   smooth: true,          // TV: carry on with a lighter copy when the one playing stutters
   introListen: true,     // recognise intros by their sound (heard.js)
   introAhead: true,      // learn a new show's intro from its next episodes, in the background (ahead.js)
@@ -48,7 +55,7 @@ const DEFAULTS = {
   leagues: ['nfl', 'ncaaf', 'nba', 'ncaam', 'mlb', 'nhl', 'epl', 'mls', 'ucl', 'ufc', 'f1'],
   sportsExtra: ['redzone', 'golf', 'tennis'] // channels on the Sports page that don't follow from a league
 };
-const SECRET = ['sources', 'addons', 'trakt']; // settings that can hold logins or account keys
+const SECRET = ['sources', 'addons', 'trakt', 'trakts', 'servers']; // settings that can hold logins or account keys
 const file = (n) => path.join(app.getPath('userData'), n);
 let settings = null;
 let state = null;
@@ -92,20 +99,39 @@ function save(patch) {
   return settings;
 }
 
+// The first profile's file has the name it always had.
+const who = () => load().profile || 'main';
+const stateFile = (id) => file(id === 'main' ? 'state.json' : `state-${id}.json`);
+const readState = (id) => ({ fav: { live: [], movie: [], series: [] }, progress: {}, recent: [], hidden: {}, epCount: {}, titles: {}, picks: {}, use: {}, rate: {}, seen: {}, kept: {}, looked: {}, back: {}, ...(readJson(stateFile(id)) || {}) });
+// After waiting for anything, compare with what this gave before: it's another object once someone else is watching.
 function getState() {
-  if (!state) state = { fav: { live: [], movie: [], series: [] }, progress: {}, recent: [], hidden: {}, epCount: {}, titles: {}, picks: {}, use: {}, rate: {}, seen: {}, kept: {}, looked: {}, back: {}, ...(readJson(file('state.json')) || {}) };
+  if (!state) state = readState(who());
   return state;
+}
+const stateOf = (id) => (id === who() ? getState() : readState(id));
+const putState = (id, st) => { if (id === who()) saveState(true); else writeJson(stateFile(id), st); };
+// Someone else's turn. Their Trakt sign-in comes along; one who has none keeps the Trakt app's codes, to connect with.
+function switchTo(id) {
+  saveState(true);
+  const s = load();
+  const trakts = { ...s.trakts, [who()]: { trakt: s.trakt, sharePicks: s.sharePicks } };
+  const t = trakts[id] || {};
+  delete trakts[id];
+  const { id: app, secret } = s.trakt || {};
+  save({ profile: id, trakts, trakt: t.trakt || (app ? { id: app, secret } : {}), sharePicks: t.sharePicks ?? null });
+  state = null;
+  lastPart = null;
 }
 function saveState(now) {
   clearTimeout(stateTimer);
-  if (now) { if (state) writeJson(file('state.json'), state); return; }
-  stateTimer = setTimeout(() => writeJson(file('state.json'), state), 800);
+  if (now) { if (state) writeJson(stateFile(who()), state); return; }
+  stateTimer = setTimeout(() => { if (state) writeJson(stateFile(who()), state); }, 800);
 }
 
 function toggleFav(kind, id) {
   const list = getState().fav[kind];
   const i = list.indexOf(id);
-  if (i >= 0) list.splice(i, 1); else { list.unshift(id); if (kind !== 'live') getState().kept[id] = Date.now(); } // starred by hand: stays until it's watched again
+  if (i >= 0) list.splice(i, 1); else list.unshift(id);
   saveState();
   return i < 0;
 }
@@ -200,4 +226,4 @@ function addRecent(id) {
   saveState();
 }
 
-module.exports = { DEFAULTS, load, save, getState, saveState, toggleFav, setProgress, watchedFor, removeProgress, hide, setEpCount, addRecent, used, homeOrder, rate, merge, file };
+module.exports = { DEFAULTS, load, save, who, stateFile, stateOf, putState, switchTo, getState, saveState, toggleFav, setProgress, watchedFor, removeProgress, hide, setEpCount, addRecent, used, homeOrder, rate, merge, file };

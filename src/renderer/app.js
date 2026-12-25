@@ -30,6 +30,7 @@ const App = (() => {
   };
   const saveNav = async (nav) => { S.settings.nav = nav; drawNav(); await call('settings:save', { nav }); };
   let dragged = null;
+  const Profiles = makeProfiles({ call: api.call, state: () => S, apply: (b) => apply(b), sheet, openSheet: (...a) => openSheet(...a) });
   function drawNav() {
     const b = (id, cls = '') => h('button.navb' + cls + (id === page ? '.on' : ''), { 'aria-current': id === page ? 'page' : null, onclick: () => go(id) }, icon(NAV_ICON[id] || id, cls === '.sub' ? 18 : 26), h('span', null, LABEL[id]));
     const list = h('div.navlist', {
@@ -52,7 +53,7 @@ const App = (() => {
       }, b(id), child(id) && b(child(id), '.sub'));
       return g;
     }));
-    $('nav').replaceChildren(h('div.brand', null, h('img', { src: 'logo.png', alt: '' }), h('span', null, 'Homestand')), list, b('settings'), h('div.grow.dragwin'), h('div.navstatus', null, S.status.text || ''));
+    $('nav').replaceChildren(h('div.brand', null, h('img', { src: 'logo.png', alt: '' }), h('span', null, 'Homestand')), list, b('settings'), Profiles.button() || '', h('div.grow.dragwin'), h('div.navstatus', null, S.status.text || ''));
   }
   function go(id, arg) {
     if (TV && ['home', 'live', 'search'].includes(id)) id = 'guide'; // the TV has no such pages
@@ -60,13 +61,14 @@ const App = (() => {
     cleanup = [];
     refreshPage = null;
     document.querySelector('.details')?.remove();
+    if (id === 'order' || id === 'orders') Orders.came(page, id);
     page = id;
-    if (id !== 'search') searchBox.value = lastSearch = '';
+    if (id !== 'search' && id !== 'order') searchBox.value = lastSearch = '';
     if (sheet.open) sheet.close();
     drawNav();
     if (id === 'vod' && !S.settings.vodMode) { Addons.choice(); return; }
     const needsList = !S.counts.live && !S.counts.movie && !S.counts.series && (Addons.on() ? ['live', 'guide'] : ['home', 'live', 'guide', 'vod', 'mylist', 'search']).includes(id);
-    if (needsList) welcome(); else PAGES[id](arg);
+    if (needsList && id !== 'order' && id !== 'orders') welcome(); else PAGES[id](arg);
   }
   const every = (ms, fn) => { const t = setInterval(fn, ms); cleanup.push(() => clearInterval(t)); };
   const grid = (host, o) => { const g = new VirtualGrid(host, o); cleanup.push(() => g.destroy()); return g; };
@@ -98,7 +100,7 @@ const App = (() => {
         e.stopPropagation();
         it.fav = await call('fav', { kind: it.kind, id: it.id });
         b.classList.toggle('on', it.fav);
-        b.setAttribute('aria-pressed', String(it.fav));
+        b.setAttribute('aria-pressed', String(!!it.fav));
       }
     }, icon('star', 18));
     return b;
@@ -163,13 +165,15 @@ const App = (() => {
   $('topbar').append(h('label.pillbox', null, searchBox, icon('search', 20)));
 
   // ---- banner ----
-  async function watch(kind, id) {
+  // ep: that episode of a show, rather than the one they're up to.
+  async function watch(kind, id, ep) {
     const d = await call('details', { kind, id });
-    details(kind, id); // underneath, so leaving the player lands on the title
+    const want = ep ? d.eps.findIndex((e) => e.id === ep) : -1;
+    details(kind, id, want >= 0 ? d.eps[want].s : undefined, null, want >= 0 && d.addon && !d.picked ? ep : undefined); // underneath, so leaving the player lands on the title
     if (d.addon && !d.picked) return; // nothing chosen before, so choose now
     if (kind === 'movie') { const p = d.progress[id]; playMovie(d, p && !p.done && p.pos > 20 ? p.pos : 0); return; }
     if (!d.eps.length) { toast('Your provider lists no episodes for this show.'); return; }
-    const i = upTo(d);
+    const i = want >= 0 ? want : upTo(d);
     const p = d.progress[d.eps[i].id];
     playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0);
   }
@@ -219,7 +223,7 @@ const App = (() => {
       pic.append(img);
       const name = h('h1', null, d.name);
       if (d.titleArt) { const a = h('img.tart', { src: d.titleArt, alt: d.name, draggable: false }); a.onload = () => name.replaceChildren(a); }
-      const list = h('button.round' + (it.fav ? '.on' : ''), { title: 'Library', 'aria-label': 'In your Library', onclick: async () => { it.fav = await call('fav', { kind: it.kind, id: it.id }); list.classList.toggle('on', it.fav); toast(it.fav ? 'Added to your Library' : 'Removed from your Library'); } }, icon('lib', 22));
+      const list = h('button.round' + (it.fav ? '.on' : ''), { title: 'Library', 'aria-label': 'In your Library', onclick: async () => { it.fav = await call('fav', { kind: it.kind, id: it.id }); list.classList.toggle('on', it.fav); toast(it.fav === 'seen' ? 'In your Library, under Watched' : it.fav ? 'Added to your Library' : 'Removed from your Library'); } }, icon('lib', 22));
       text.replaceChildren(name,
         h('p.facts', null, [d.year, d.runtime && `${d.runtime} min`, d.rating && `★ ${(+d.rating).toFixed(1)}`].filter(Boolean).map((x) => h('span', null, x)), h('span.dim', null, (d.genres || []).slice(0, 3).join(', '))),
         h('p.plot', null, d.plot || ''),
@@ -453,19 +457,19 @@ const App = (() => {
   }
 
   // ---- recent searches, kept on this device; saved once the typing has settled ----
-  const recentSearches = () => { try { return JSON.parse(localStorage.searches || '[]').filter((x) => typeof x === 'string'); } catch { return []; } };
+  const recentSearches = () => { try { return JSON.parse(localStorage['searches' + Profiles.own] || '[]').filter((x) => typeof x === 'string'); } catch { return []; } };
   const keepSearch = debounce((q) => {
     q = q.trim();
     const f = q.toLowerCase();
     if (f.length < 2) return;
     const l = recentSearches().filter((x) => { const y = x.toLowerCase(); return y !== f && !f.startsWith(y); }); // "fan" goes once "fantastic" is searched
-    localStorage.searches = JSON.stringify([q, ...l].slice(0, 10));
+    localStorage['searches' + Profiles.own] = JSON.stringify([q, ...l].slice(0, 10));
   }, 2500);
   const recentRow = (use) => {
     const l = recentSearches();
     if (!l.length) return null;
     const box = h('section.recentq', null, h('h2', null, 'Recent searches'), h('div.chips', null, l.map((q) => h('button.chip', { onclick: () => use(q) }, icon('search', 14), q)),
-      h('button.chip.clearq', { onclick: () => { localStorage.searches = '[]'; box.remove(); } }, 'Clear')));
+      h('button.chip.clearq', { onclick: () => { localStorage['searches' + Profiles.own] = '[]'; box.remove(); } }, 'Clear')));
     return box;
   };
   // Popular titles that match what's typed so far ("fan" finds Fantastic Four), shown first.
@@ -488,10 +492,11 @@ const App = (() => {
       top.then((l) => { if (turn === my && out.isConnected && l.length && out.querySelector(':scope > .spin')) out.replaceChildren(row('Top matches', l.map(posterCard1)), h('div.spin.inline')); });
       const r = await api.call(Addons.on() ? 'vod:search' : 'search', q).catch((e) => ({ movie: [], series: [], errors: [e.message] }));
       const tops = await top;
+      const inOrder = await Orders.found(q);
       if (turn !== my || !out.isConnected) return;
       const shown = new Set(tops.map((c) => c.id));
       const plain = (l) => l.filter((i) => !i.anime && !shown.has(i.id)).map(posterCard1);
-      const rows = [row('Top matches', tops.map(posterCard1)), row('Movies', plain(r.movie)), row('TV shows', plain(r.series)), row('Anime', [...r.series, ...r.movie].filter((i) => i.anime && !shown.has(i.id)).map(posterCard1))].filter(Boolean);
+      const rows = [row('Top matches', tops.map(posterCard1)), row('Watch in order', inOrder.map((c) => Orders.card(c))), row('Movies', plain(r.movie)), row('TV shows', plain(r.series)), row('Anime', [...r.series, ...r.movie].filter((i) => i.anime && !shown.has(i.id)).map(posterCard1))].filter(Boolean);
       out.replaceChildren(...(rows.length ? rows : [h('div.empty', null, r.errors?.length ? `Nothing found. ${r.errors[0]}` : `Nothing matches “${q}”.`)]));
       if (rows.length) keepSearch(q);
       if (findJump) { findJump = false; setTimeout(() => { const hit = out.querySelector('.hit'); if (hit) window.TV?.start(hit); }, 0); }
@@ -575,68 +580,80 @@ const App = (() => {
     if (d.back?.length) return (d.back.length === 1 ? `${d.back[0]} is back in Saved: there’s more to watch` : `${d.back.length} shows you finished are back in Saved: there’s more to watch`);
     return (d.name ? `Finished ${d.name}. Moved to Watched` : `${d.n} finished title${d.n === 1 ? '' : 's'} moved to Watched in your Library`);
   };
+  const SHARP = ['', '720p', '1080p', '1440p', '4K'];
+  api.on('opening', ({ copy }) => toast(`That source didn’t open. Trying another${[SHARP[Math.floor(copy.tier)], copy.bytes > 0 && `${(copy.bytes / 1e9).toFixed(1)} GB`].filter(Boolean).map((x, i) => (i ? ', ' : ': ') + x).join('')}`));
   api.on('seen', (d) => {
     toast(seenWords(d));
     if ((page === 'mylist' || (page === 'home' && d.back?.length)) && !document.querySelector('.details') && document.getElementById('player').hidden) refreshPage?.();
   });
+  // One row: where to look (Saved, Watched, and what they have of watch orders and downloads), and at the end the one
+  // thing that goes with it.
   async function mylist() {
-    let only = last.mylist || '';
-    let shelf = last.shelf || ''; // the starred ones (empty), or 'seen': finished
+    let shelf = last.shelf || ''; // the starred ones (empty), 'seen': finished, 'orders': the watch orders they follow, or 'down': downloaded
+    let only = last.mylist || ''; // of the first two: 'series', 'movie', 'anime' or 'liked'
+    if (only === 'saved') { only = ''; if (!last.shelf) shelf = 'down'; } // where downloads were until 1.13
     let more = null;
     const draw = async () => {
-      const saved = TV ? [] : await api.call('downloads').catch(() => []);
-      savedList = saved;
+      savedList = TV ? [] : await api.call('downloads').catch(() => []);
       if (page !== 'mylist' || document.querySelector('.details')) return;
-      const d = only === 'saved' ? await Promise.race([api.call('library').catch(() => ({ fav: [], liked: [] })), new Promise((ok) => setTimeout(ok, 1500, { fav: [], liked: [] }))]) : await call('library');
+      const none = { fav: [], liked: [] };
+      const d = shelf === 'down' ? await Promise.race([api.call('library').catch(() => none), new Promise((ok) => setTimeout(ok, 1500, none))]) : await call('library');
       if (page !== 'mylist' || document.querySelector('.details')) return;
       const top = view.firstChild?.scrollTop || 0;
-      const chips = h('div.chips');
+      const orders = Addons.on() ? d.orders || [] : [];
+      if ((shelf === 'orders' && !orders.length) || (shelf === 'down' && !savedList.length)) shelf = '';
       const grid = h('div.pgrid');
       const down = TV ? null : savedView();
-      const folder = h('button.btn', { title: 'Where new downloads are kept', onclick: async () => { const p = await call('download:folder', { choose: true }); toast(`New downloads go to ${p}`); } }, 'Change folder');
-      const seg = h('div.seg', { role: 'group', 'aria-label': 'Show' }, [['', 'Saved'], ['seen', 'Watched']].map(([k, t]) => h('button' + (shelf === k ? '.on' : ''), { 'aria-pressed': String(shelf === k), onclick: (e) => {
+      const tabs = [['', 'Saved'], ['seen', 'Watched'], orders.length > 0 && ['orders', 'Watch orders'], savedList.length > 0 && ['down', 'Downloaded']].filter(Boolean);
+      const seg = h('div.seg', { role: 'group', 'aria-label': 'Show' }, tabs.map(([k, t]) => h('button' + (shelf === k ? '.on' : ''), { 'aria-pressed': String(shelf === k), onclick: (e) => {
         if (shelf === k) return;
         shelf = k;
         remember('shelf', k);
         for (const b of seg.children) { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); }
         paint();
       } }, t)));
-      const againB = h('button.btn.again', { title: 'Look for finished titles, and for new seasons, now', onclick: async () => {
+      const kind = h('select.kind', { 'aria-label': 'Show only', onchange: (e) => { only = e.target.value; remember('mylist', only); paint(); } });
+      const every = h('button.btn', { onclick: () => go('orders') }, 'See all');
+      const folder = h('button.btn', { title: 'Where new downloads are kept', onclick: async () => { const p = await call('download:folder', { choose: true }); toast(`New downloads go to ${p}`); } }, 'Change folder');
+      const againB = h('button.round.again', { title: 'Look for finished titles, and for new seasons, now', 'aria-label': 'Refresh', onclick: async () => {
         againB.disabled = true;
-        againB.textContent = 'Checking…';
+        againB.classList.add('busy');
         const r = await call('seen:refresh').catch(() => null);
         if (r) toast(r.n || r.back.length ? seenWords(r) : 'Everything is up to date');
         if (!againB.isConnected) return;
         const mine = !document.activeElement || document.activeElement === document.body || document.activeElement === againB;
         await draw();
         if (TV && mine) window.TV?.start(view.querySelector('.again'));
-      } }, 'Refresh');
+      } }, icon('again', 20));
       const all = { '': d.fav, seen: d.seen || [] };
       const paint = () => {
-        const here = all[shelf];
-        againB.hidden = !shelf;
-        if (shelf && only === 'saved') only = '';
-        chips.replaceChildren(...[['', 'All'], ['series', 'TV shows'], ['movie', 'Movies'], (here.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked'], !TV && !shelf && ['saved', 'Downloaded']].filter(Boolean).map(([k, t]) => h('button.chip' + (only === k ? '.on' : ''), { onclick: () => { only = k; remember('mylist', k); paint(); } }, t)));
-        const mine = !TV && only === 'saved';
-        if (down) folder.hidden = down.hidden = !mine; // the TV has no downloads
-        grid.hidden = mine;
-        savedOn = mine ? down : null;
-        if (mine) { down.show(savedList); return; }
+        const here = all[shelf]; // only the first two hold titles
+        againB.hidden = shelf !== 'seen';
+        kind.hidden = !here;
+        every.hidden = shelf !== 'orders';
+        folder.hidden = shelf !== 'down';
+        if (down) down.hidden = shelf !== 'down'; // the TV has no downloads
+        grid.hidden = shelf === 'down';
+        savedOn = shelf === 'down' ? down : null;
+        more?.disconnect();
+        if (savedOn) { down.show(savedList); return; }
+        if (!here) { grid.replaceChildren(...orders.map((c) => Orders.card(c))); return; }
+        const kinds = [['', 'Everything'], ['series', 'TV shows'], ['movie', 'Movies'], (here.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked']].filter(Boolean);
+        kind.replaceChildren(...kinds.map(([k, t]) => h('option', { value: k, selected: k === only }, t)));
+        kind.classList.toggle('set1', !!only);
         const list = only === 'liked' ? d.liked.filter((x) => (!TV && !shelf) || here.some((y) => y.id === x.id)) : here.filter((x) => !only || (only === 'anime' ? x.anime : x.kind === only && !x.anime));
         // Shows with new episodes float to the top.
         if (!shelf) list.sort((a, b) => (b.fresh || 0) - (a.fresh || 0));
         // A long history is drawn a piece at a time, as it's scrolled to.
-        more?.disconnect();
         const add = () => { const el = list.splice(0, 90).map(tagged); grid.append(...el); if (list.length) more.observe(el[el.length - 1]); };
         more = new IntersectionObserver((seen) => { if (!seen.some((s) => s.isIntersecting)) return; more.disconnect(); add(); }, { root: null, rootMargin: '800px' });
         grid.replaceChildren();
         if (list.length) add();
-        else grid.append(...([h('div.empty', null, only === 'liked' ? 'Titles you like or love show up here.' : shelf ? 'Movies and shows you finish go here by themselves.' : 'Add a movie or show to your Library and it stays here, with the episode you’re on.')]));
+        else grid.append(h('div.empty', null, only === 'liked' ? 'Titles you like or love show up here.' : only && here.length ? 'Nothing of this kind here.' : shelf ? 'Movies and shows you finish go here by themselves.' : 'Add a movie or show to your Library and it stays here, with the episode you’re on.',
+          !here.length && !shelf && !only && h('div', null, h('button.btn', { onclick: () => go('vod') }, 'Browse movies & TV'))));
       };
       paint();
-      if (TV) view.replaceChildren(h('div.page.lib', null, h('header.bar1', null, h('h1', null, 'Library'), seg, chips, againB), grid));
-      else view.replaceChildren(h('div.page', null, h('header.bar1', null, h('h1', null, 'Library'), h('div.grow'), h('button.btn', { onclick: () => go('vod') }, 'Browse movies & TV')),
-        h('header.bar1', null, seg, chips, h('div.grow'), againB, folder), grid, down)); // what's being watched is on Home and in Movies & TV
+      view.replaceChildren(h('div.page.lib', null, h('header.bar1', null, h('h1', null, 'Library'), seg, h('div.grow'), againB, kind, every, folder), grid, down || '')); // what's being watched is on Home and in Movies & TV
       view.firstChild.scrollTop = top;
     };
     refreshPage = draw;
@@ -1111,13 +1128,14 @@ const App = (() => {
       if (q.trim().length < 2) { out.replaceChildren(...[h('div.empty', null, 'Search channels, what’s on now, movies and shows.'), recentRow((x) => { searchBox.value = lastSearch = x; run(); })].filter(Boolean)); return; }
       const top = suggestions(q.trim());
       let tops = [];
+      const inOrder = await Orders.found(q.trim());
       const r = await call('search', q);
       if (q !== lastSearch || page !== 'search') return;
       top.then((l) => { tops = l; if (q === lastSearch && page === 'search' && l.length && out.querySelector(':scope > .spin')) paint({ movie: [], series: [] }, true); });
       // Channels are found at once; add-ons have to be asked, so wait for a pause in the typing.
       const paint = (vods, waiting) => {
         const shown = new Set(tops.map((c) => c.id));
-        const rows = [row('Top matches', tops.map(posterCard1)), row('On now', r.on.map((c) => channelCard(c, c.cat))), row('Channels', r.live.map((c) => channelCard(c, c.cat))), row('Movies', vods.movie.filter((i) => !shown.has(i.id)).map(posterCard1)), row('TV shows', vods.series.filter((i) => !shown.has(i.id)).map(posterCard1))].filter(Boolean);
+        const rows = [row('Watch in order', inOrder.map((c) => Orders.card(c))), row('Top matches', tops.map(posterCard1)), row('On now', r.on.map((c) => channelCard(c, c.cat))), row('Channels', r.live.map((c) => channelCard(c, c.cat))), row('Movies', vods.movie.filter((i) => !shown.has(i.id)).map(posterCard1)), row('TV shows', vods.series.filter((i) => !shown.has(i.id)).map(posterCard1))].filter(Boolean);
         if (rows.length && !waiting) keepSearch(q);
         if (waiting) rows.push(h('div.spin.inline'));
         out.replaceChildren(...(rows.length ? rows : [h('div.empty', null, vods.errors?.length ? `Nothing found. ${vods.errors[0]}` : `Nothing matches “${q.trim()}”.`)]));
@@ -1186,10 +1204,11 @@ const App = (() => {
   }
 
   const Addons = makeAddons({
-    view, call, go, finder, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, heroIs, recCard, mix, extra: () => Now?.pickButton(),
+    view, call, go, finder, Profiles, Orders: () => Orders, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, heroIs, recCard, mix, extra: () => Now?.pickButton(),
     state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
   });
   const More = makeMore({ view, Addons: () => Addons, posterCard: posterCard1, tagged, details: (...a) => details(...a), onLeave: (f) => cleanup.push(f) });
+  const Orders = makeOrders({ view, call, go, watch, Addons: () => Addons, details: (...a) => details(...a), page: () => page, setRefresh: (f) => { refreshPage = f; } });
   const Title = makeTitle({
     view, call, go, Addons, More, playMovie, playEpisode, episode, epLabel, upTo,
     page: () => page, refreshPage: () => refreshPage?.(), onLeave: (f) => cleanup.push(f)
@@ -1202,7 +1221,7 @@ const App = (() => {
     Player.restyle(S.settings);
   }
   const Settings = makeSettings({
-    view, call, go, Addons, openSheet, sheet, remember, last, apply, navOrder, saveNav, areaText, areaSheet, editSource, LABEL, KIDS, child, loose, styled,
+    view, call, go, Addons, Profiles, openSheet, sheet, remember, last, apply, navOrder, saveNav, areaText, areaSheet, editSource, LABEL, KIDS, child, loose, styled,
     state: () => S, setRefresh: (f) => { refreshPage = f; }
   });
   const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75];
@@ -1213,10 +1232,10 @@ const App = (() => {
     toast(`Interface size ${Math.round(z * 100)}%`);
   }
   const Now = !TV && window.makeNow ? window.makeNow({
-    view, call, go, row, last, contCard, channelCard, tagged, gameCard, gameSheet, redzoneCard, byState, ymd, prog, peek, watch, details, remember, every, sheet, openSheet,
+    view, call, go, row, last, Profiles, contCard, channelCard, tagged, gameCard, gameSheet, redzoneCard, byState, ymd, prog, peek, watch, details, remember, every, sheet, openSheet,
     page: () => page, state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
   }) : null;
-  const PAGES = { home, live: channels, guide, sports, vod, mylist, search, settings: Settings.page };
+  const PAGES = { home, live: channels, guide, sports, vod, mylist, search, settings: Settings.page, order: Orders.page, orders: Orders.all };
 
   // ---- app-wide ----
   document.addEventListener('keydown', (e) => {
@@ -1247,7 +1266,7 @@ const App = (() => {
   api.on('cursor', (c) => document.body.classList.toggle('near', c.near));
   // The player has nothing to go on for this title (first time, or last time's source is gone).
   function chooseSource(ref) {
-    if (page !== 'home' && page !== 'vod' && page !== 'mylist' && page !== 'search') go('vod');
+    if (!['home', 'vod', 'mylist', 'search', 'order'].includes(page)) go('vod');
     details(ref.show ? 'series' : 'movie', ref.show || ref.id, ref.s, null, ref.id);
   }
   // Back from the player: show updated progress and "continue watching".
@@ -1258,11 +1277,11 @@ const App = (() => {
   }
   function resumed() {
     if (Title.refresh(true)) return;
-    if (page === 'home' || page === 'mylist') setTimeout(() => refreshPage?.(), 60);
+    if (page === 'home' || page === 'mylist' || page === 'order') setTimeout(() => refreshPage?.(), 60);
   }
 
-  api.call('boot').then((b) => { S = b; styled(); start(); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
-  return { openSheet, get updates() { return !!S?.updates; }, playLive, resumed, start, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; },
+  api.call('boot').then((b) => { S = b; styled(); if (b.profiles.ask) { drawNav(); Profiles.ask(start); } else start(); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
+  return { openSheet, get updates() { return !!S?.updates; }, get offers() { return S?.settings.updates !== false; }, playLive, resumed, start, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; },
     findChannel: (text) => { if (guideFind) guideFind(text); else { findLater = text; go('guide'); } },
-    findTitle: (text) => { lastFind = text; findJump = true; go('vod', 'find'); }, chooseSource, peek, playFrom: (d, i) => { const p = d.progress[d.eps[i].id]; playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0); }, go, save: (p) => Settings.save(p), get settings() { return S.settings; } };
+    findTitle: (text) => { lastFind = text; findJump = true; go('vod', 'find'); }, chooseSource, peek, leaveOrder: () => Orders.leave(), playFrom: (d, i) => { const p = d.progress[d.eps[i].id]; playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0); }, go, save: (p) => Settings.save(p), get settings() { return S.settings; } };
 })();

@@ -130,7 +130,7 @@ function room(dir, need) {
   if (free < need + 500e6) throw final(`There isn't enough room on this drive. It needs ${(need / 1e9).toFixed(1)} GB.`);
 }
 function place(it) {
-  try { fs.mkdirSync(it.dir, { recursive: true }); } catch { throw final("The download folder couldn't be made. Choose another one in Library, under Downloaded."); }
+  try { fs.mkdirSync(it.dir, { recursive: true }); } catch { throw final("The download folder couldn't be made. Choose another one in Settings, under Player."); }
   if (it.path) return;
   if (!it.ext) it.ext = 'mkv';
   const base = path.join(it.dir, fileName(it.title, it.sub));

@@ -175,7 +175,7 @@ async function prepare(s, gone) {
     video: v && {
       codec: v.codec_name, w: v.width, h: v.height, index: v.index, pix: v.pix_fmt || '',
       interlaced: /^(tt|bb|tb|bt)$/.test(v.field_order || ''),
-      hdr: /smpte2084|arib-std-b67/.test(v.color_transfer || ''),
+      hdr: /smpte2084|arib-std-b67/.test(v.color_transfer || ''), hlg: v.color_transfer === 'arib-std-b67',
       fps: rate(v.avg_frame_rate) || rate(v.r_frame_rate)
     },
     audio: auds.map((x) => ({ index: x.index, codec: x.codec_name, ch: x.channels || 2, lang: tag(x, 'language'), title: tag(x, 'title') })),
@@ -230,7 +230,8 @@ const webHeaders = (s) => ({ 'User-Agent': s.userAgent, ...s.headers });
 const ROOM = os.totalmem() > 15e9 ? 900 : os.totalmem() > 7.5e9 ? 500 : 300;
 const roomNow = () => (store.load().light ? 150 : ROOM); // 'Lower usage' in Settings
 // fill: whether a second short download is fine. A playlist provider may count it as another stream, so only with add-ons.
-const reply = (s) => ({ sid: s.sid, live: s.live, room: roomNow(), local: s.local, rewind: !!s.keep, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
+const reply = (s) => ({ sid: s.sid, live: s.live, room: roomNow(), local: s.local, rewind: !!s.keep, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu,
+  peek: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu && !!s.info && !!s.info.video && !s.info.hls && s.info.duration > 60 && store.load().peeks !== false, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
 
 // Tiles: pictures up to 1080p are passed through as they are; anything that has to be re-encoded becomes 720p.
 const TILE_COPY = 1080;
@@ -522,19 +523,56 @@ async function castServe(sid, o, req, res) {
   res.on('close', () => p.kill('SIGKILL'));
 }
 
+// ---- a small picture from anywhere in the video, for the position bar ----
+// Made from the full picture nearest before that moment, one at a time, over a short download of its own. So it's only for
+// files on this PC and from add-ons: a playlist provider may count it as another stream. Kept for as long as the video is open.
+const STEPS = 240; // how finely a video is divided
+const peekStep = (dur) => Math.max(5, dur / STEPS);
+async function peek({ sid, at }) {
+  const s = cur;
+  if (!s || s.sid !== sid || !reply(s).peek) return null;
+  const step = peekStep(s.info.duration);
+  const n = Math.max(0, Math.min(Math.floor(s.info.duration / step), Math.round(at / step)));
+  s.peeks = s.peeks || new Map();
+  if (!s.peeks.has(n)) {
+    const mine = (s.peekSeq = (s.peekSeq || 0) + 1);
+    await s.peeking; // the one being made is let finish: it's nearly there, and likely close to what's wanted
+    if (cur !== s || mine !== s.peekSeq) return null; // the pointer has moved on
+    if (!s.peeks.has(n)) { s.peeking = still(s, Math.min(n * step, s.info.duration - 1)).then((d) => { if (d || cur === s) s.peeks.set(n, d); }); await s.peeking; s.peeking = null; }
+  }
+  const pic = s.peeks.get(n);
+  return pic ? { n, step, pic } : null;
+}
+function still(s, at) {
+  const v = s.info.video;
+  // An HDR picture is brought down to what a small ordinary one can show. Said outright, as not every file says it for each picture.
+  const hdr = v.hdr ? `,zscale=tin=${v.hlg ? 'arib-std-b67' : 'smpte2084'}:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p` : ',format=yuv420p';
+  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', ...inputArgs(s, false), ...(isHttp(s.url) ? ['-probesize', '1000000', '-analyzeduration', '0'] : []), '-noaccurate_seek', '-skip_frame', 'nokey', '-threads', '2',
+    '-ss', Math.max(0, at).toFixed(2), '-i', s.url, '-map', `0:${v.index}`, '-an', '-sn', '-frames:v', '1', '-vf', `scale=320:-2:flags=fast_bilinear${hdr}`, '-q:v', '5', '-c:v', 'mjpeg', '-strict', 'unofficial', '-f', 'image2pipe', '-'];
+  return new Promise((ok) => {
+    const p = spawn(tool('ffmpeg'), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    s.peeker = p;
+    const parts = [];
+    const t = setTimeout(() => p.kill('SIGKILL'), 8000);
+    p.stdout.on('data', (d) => parts.push(d));
+    p.on('error', () => ok(''));
+    p.on('close', () => { clearTimeout(t); const b = Buffer.concat(parts); ok(b.length > 200 ? 'data:image/jpeg;base64,' + b.toString('base64') : ''); });
+  });
+}
+
 async function close() {
   const s = cur;
   cur = null;
   if (!s) return;
   s.run = null;
-  await Promise.all([kill(s.filler), kill(s.proc)]);
+  await Promise.all([kill(s.filler), kill(s.proc), kill(s.peeker)]);
   if (s.keep) s.keep.close().catch(() => {});
 }
 function stopNow() {
-  for (const s of [cur, ...tiles.values()]) for (const p of [s && s.proc, s && s.filler]) if (p) p.kill('SIGKILL');
+  for (const s of [cur, ...tiles.values()]) for (const p of [s && s.proc, s && s.filler, s && s.peeker]) if (p) p.kill('SIGKILL');
   if (cur) cur.run = null;
   cur = null;
   tiles.clear();
 }
 
-module.exports = { castPlan, castServe, castable, ROOM, trailer, embed, explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, openTile, closeTile, closeTiles, tileCount, tilePick, setSubs: (f) => { onSubs = f; }, setRewind: (f) => { onRewind = f; }, setTap: (f) => { onTap = f; }, ffmpegPath: () => tool('ffmpeg') };
+module.exports = { peek, castPlan, castServe, castable, ROOM, trailer, embed, explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, openTile, closeTile, closeTiles, tileCount, tilePick, setSubs: (f) => { onSubs = f; }, setRewind: (f) => { onRewind = f; }, setTap: (f) => { onTap = f; }, ffmpegPath: () => tool('ffmpeg') };

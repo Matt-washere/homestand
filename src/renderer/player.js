@@ -28,7 +28,9 @@ const Player = (() => {
   const dur = h('span.ptime');
   const fill = h('div.fill');
   const buf = h('div.buf');
-  const tip = h('div.tip');
+  const tipPic = h('img', { alt: '', hidden: true, draggable: false });
+  const tipTime = h('span');
+  const tip = h('div.tip', null, tipPic, tipTime);
   const bar = h('div.bar', { role: 'slider', tabindex: '0', 'aria-label': 'Position' }, buf, fill, tip);
   const seekrow = h('div.seekrow', null, cur, bar, dur);
   const playB = btn('pause', 'Pause (Space)', () => toggle(), '.big');
@@ -695,12 +697,65 @@ const Player = (() => {
   const liveAt = (f) => { const w = span(); return w?.r ? Math.min(w.to, Math.max(w.from, w.lo + f * (w.hi - w.lo))) : 0; };
   let dragging = false;
   setInterval(paint, 250);
+  // Small pictures over the bar. The nearest one there is shows at once, and the right one takes its place when it's ready.
+  // While plenty of the video is loaded, a few dozen spread over it are fetched ahead, so there's always one near.
+  const Peeks = (() => {
+    let sid = '';
+    let have = new Map(); // seconds -> picture
+    let want = -1;
+    let busy = false;
+    let t;
+    let ahead = 0;
+    const SPREAD = 32;
+    const ok = () => !!now?.info?.peek && !sp.remote;
+    function reset() { sid = now?.info?.sid || ''; have = new Map(); want = -1; ahead = 0; tipPic.hidden = true; tipPic.removeAttribute('src'); }
+    const near = (s) => { let best = null; for (const k of have.keys()) if (best === null || Math.abs(k - s) < Math.abs(best - s)) best = k; return best; };
+    function draw(s) {
+      const k = near(s);
+      if (k === null) return;
+      if (tipPic.src !== have.get(k)) tipPic.src = have.get(k);
+      tipPic.hidden = false;
+    }
+    async function get(s) {
+      const mine = sid;
+      busy = true;
+      const r = await api.call('peekAt', { sid: mine, at: s }).catch(() => null);
+      busy = false;
+      if (mine !== sid) return;
+      if (r) have.set(r.n * r.step, r.pic);
+      if (want >= 0) { draw(want); }
+    }
+    function show(s) {
+      if (!ok()) { tipPic.hidden = true; return; }
+      if (now.info.sid !== sid) reset();
+      want = s;
+      draw(s);
+      clearTimeout(t);
+      const step = Math.max(5, now.info.duration / 240);
+      const k = near(s);
+      if (k === null || Math.abs(k - s) > step / 2 + 0.01) t = setTimeout(() => get(s), 60);
+    }
+    // Out of the middle first: 1/2, then quarters, eighths and so on.
+    const spot = (n) => { let f = 0; let d = 0.5; for (let i = n + 1; i; i >>= 1, d /= 2) if (i & 1) f += d; return f; };
+    setInterval(() => {
+      if (!ok() || busy || App.settings.light || !sp.wantPlay || document.hidden) return;
+      if (now.info.sid !== sid) reset();
+      if (ahead >= SPREAD || !sp.src || sp.ahead() < Math.min(40, sp.limits().front * 0.6)) return;
+      get(spot(ahead++) * now.info.duration);
+    }, 2500);
+    return { show, leave: () => { want = -1; clearTimeout(t); } };
+  })();
+  bar.addEventListener('pointerleave', () => Peeks.leave());
   const at = (e) => { const r = bar.getBoundingClientRect(); return Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); };
   const canSeek = () => !!sp.src && (now?.info?.duration > 0 || !!(now?.ref.kind === 'live' && span()?.r));
   bar.addEventListener('pointermove', (e) => {
     if (!canSeek()) return;
-    if (sp.src.live) { const w = liveAt(at(e)); const s = (Date.now() - w) / 1000; tip.textContent = s < 10 ? 'Live' : `${clock(w)}  −${hms(s)}`; } else tip.textContent = hms(at(e) * now.info.duration);
-    tip.style.left = at(e) * 100 + '%';
+    if (sp.src.live) { const w = liveAt(at(e)); const s = (Date.now() - w) / 1000; tipTime.textContent = s < 10 ? 'Live' : `${clock(w)}  −${hms(s)}`; } else tipTime.textContent = hms(at(e) * now.info.duration);
+    Peeks.show(at(e) * now.info.duration);
+    // With a picture it's wide, so it stops at the ends of the bar.
+    const half = tipPic.hidden ? 0 : tip.offsetWidth / 2;
+    const r = bar.getBoundingClientRect();
+    tip.style.left = Math.min(r.width - half, Math.max(half, at(e) * r.width)) + 'px';
     if (dragging) fill.style.width = at(e) * 100 + '%';
   });
   bar.addEventListener('pointerdown', (e) => { if (canSeek()) { dragging = true; bar.setPointerCapture(e.pointerId); fill.style.width = at(e) * 100 + '%'; } });

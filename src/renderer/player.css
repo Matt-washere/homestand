@@ -110,3 +110,8 @@
 .dltext .pbar i { display: block; height: 100%; background: var(--blue); }
 .dbtn { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; color: var(--dim); }
 .dbtn:hover { background: #ffffff1c; color: var(--text); }
+/* a small picture of the moment being pointed at */
+.tip { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.tip:has(img:not([hidden])) { padding: 5px 5px 6px; border-radius: 10px; }
+.tip img { width: 224px; min-height: 90px; max-height: 170px; object-fit: contain; background: #000; border-radius: 7px; display: block; }
+.tip img[hidden] { display: none; }

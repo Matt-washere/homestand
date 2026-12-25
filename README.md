@@ -38,6 +38,11 @@ Also included:
 
 - **Only the channels you want:** everything, US only, or a typical US cable lineup with one copy of each network, plus your city's local stations
 - **Add-ons, if you want them:** use them for movies and shows in place of your playlist
+- **Watch in order:** search for something like Star Wars, Dune or Marvel, and a card opens a list of how to watch all of it, films and shows, in story or release order. It ticks off what you've watched, you can skip any of it, and it can stay in your Library, under **Watch orders**. There are 40 of these lists
+- **Profiles:** everyone who watches gets their own Library, history, likes and Trakt. Add one in **Settings → Profiles and backup**
+- **Your own Jellyfin or Plex server:** see [Use your own server](#use-your-own-jellyfin-or-plex-server)
+- **Tries another source by itself:** when an add-on's source won't open, Homestand goes on to a similar one, up to twice
+- **Preview pictures** (Windows): point at the position bar to see that moment, for add-on sources and downloads
 - **Plays the awkward stuff:** MKV, HEVC, AC3 sound, interlaced TV and adaptive streams, from 480p to 4K
 - **HDR that looks right:** converted for normal screens, or sent to an HDR monitor if you turn that on
 - **Subtitles, audio tracks and quality** you can switch while watching. Subtitles can start on, off, or only when the sound is in another language, so anime in Japanese gets them and a dub doesn't
@@ -51,7 +56,7 @@ Also included:
 - **Mini player,** so you can keep watching while you browse
 - **Multiview:** up to four games, channels, movies or shows at once, one heard and the rest muted: see [Multiview (Windows)](#multiview-windows)
 - **A small window on top of everything** (Windows): press `Shift` + `I` or the pop-out button and Homestand shrinks to just the video, above your other apps
-- **Downloads** (Windows): **⋮ → Download this video** while watching. Find it under **Library → Downloaded**, where it plays without a connection, with its subtitles and your place in it.
+- **Downloads** (Windows): **⋮ → Download this video** while watching. Find it under **Library → Downloaded** (shown once you have one), where it plays without a connection, with its subtitles and your place in it.
 - **Pause and rewind live TV** (Windows): the last 30 minutes of the channel you're watching are kept on your PC, and deleted when you change the channel or stop. HD takes 1 to 2 GB; **Settings → Player** turns it off
 - **Casting** (Windows): send a movie, show or channel to a Chromecast, Google TV or Shield on the same network
 - **Fit, crop or stretch** the picture, remembered for each show. Black bars that are part of an old show's video are left out too.
@@ -87,7 +92,7 @@ Also included:
 2. Run it. Windows may say it "protected your PC", because the app isn't signed with a paid certificate. Click **More info**, then **Run anyway**.
 3. Homestand opens by itself, and there's a shortcut on your desktop.
 
-Homestand tells you when there's a newer version, and updates itself when you choose **Update now**. You can also look with **Settings → About → Check for updates**. Versions before 1.7.0 can't do this, so update those once by hand.
+Homestand tells you when there's a newer version, and updates itself when you choose **Update now**. You can also look with **Settings → About → Check for updates**, which lists everything you would get. **Offer new versions**, in the same place, turns the offers off. Versions before 1.7.0 can't do this, so update those once by hand.
 
 You need 64-bit Windows 10 or 11. Nothing else has to be installed.
 
@@ -114,7 +119,7 @@ Hold OK on a program that hasn't started, or on a game on the Sports page, for a
    `https://github.com/Matt-washere/homestand/releases/latest/download/Homestand-Shield.apk`
 4. Choose **Install**. Homestand appears in your apps.
 
-Homestand tells you when there's a newer version and offers to install it, or look any time with **Settings → About → Check for updates**. The first time, Android asks you to allow it: choose **Settings** and turn on **Homestand**. Your channels, Library and settings stay. Versions before 1.16 can't do this, so update those once with the steps above.
+Homestand tells you when there's a newer version and offers to install it, or look any time with **Settings → About → Check for updates**. **Offer new versions**, in the same place, turns the offers off. The first time, Android asks you to allow it: choose **Settings** and turn on **Homestand**. Your channels, Library and settings stay. Versions before 1.16 can't do this, so update those once with the steps above.
 
 ### Set it up
 
@@ -153,8 +158,8 @@ Each picture is a separate connection to your provider. When your provider's ser
 1. Sign in at trakt.tv and open [trakt.tv/oauth/applications/new](https://trakt.tv/oauth/applications/new).
 2. Give it any name, put `urn:ietf:wg:oauth:2.0:oob` as the **Redirect URI**, and save.
 3. Copy its **Client ID**. Newer Trakt apps have no Client Secret; if yours shows one, keep that too.
-4. **On Windows:** go to **Settings → Profile and backup → Trakt**, paste the Client ID (and the secret, if there is one), and choose **Save**, then **Connect**.
-5. **On a TV:** go to **Settings → Profile and backup → Trakt → Add from your phone**, paste the Client ID on the page that opens on your phone, and choose **Send to TV**. Then choose **Connect**.
+4. **On Windows:** go to **Settings → Profiles and backup → Trakt**, paste the Client ID (and the secret, if there is one), and choose **Save**, then **Connect**.
+5. **On a TV:** go to **Settings → Profiles and backup → Trakt → Add from your phone**, paste the Client ID on the page that opens on your phone, and choose **Send to TV**. Then choose **Connect**.
 6. Homestand shows a code. Enter it on the Trakt activation page it shows.
 
 After that it checks Trakt when it starts and every 15 minutes, or straight away with **Sync now**. Your Trakt app's ID and sign-in stay on that device and aren't included in backups. If you build Homestand yourself, keep your Client ID out of your fork's code; enter it in Settings like anyone else.
@@ -164,7 +169,7 @@ After that it checks Trakt when it starts and every 15 minutes, or straight away
 Start a movie on your TV, and **Resume** on your PC can play the very same file, without choosing a source again. It's off until you turn it on:
 
 1. Connect Trakt on each device, with the same Trakt account (the steps above).
-2. On one of them, go to **Settings → Profile and backup → Trakt** and turn on **Same source on every device**.
+2. On one of them, go to **Settings → Profiles and backup → Trakt** and turn on **Same source on every device**.
 3. Open Homestand on the others. They join in by themselves.
 
 Trakt has no place for this, so Homestand makes one private list in your Trakt account, called **Homestand**, and writes the file name and add-on of the last source for your 40 most recent titles in its description. It never writes links, keys or passwords. The list counts toward the number of lists your Trakt account can have. Both devices need an add-on that offers that file; if none does, you choose a source as usual. To stop, turn the setting off on every device, then delete the list on Trakt.
@@ -196,6 +201,17 @@ Homestand plays direct links, which includes the ones add-ons give you through a
 #### Bring over a Stremio account
 
 Go to **Settings → Movies and add-ons → Import**. You sign in on Stremio's own website with a short code, so Homestand never sees your password. It copies your library, watched episodes, where you stopped, likes and add-ons. It's a one-time copy, not a sync: nothing in your Stremio account changes, and you can run it again later. Only the main profile is copied.
+
+### Use your own Jellyfin or Plex server
+
+In **Settings → Movies and add-ons → Your own server**, choose **Jellyfin** or **Plex**.
+
+- **Jellyfin:** type the address you use to open it in a browser, like `192.168.1.20:8096`. Approve the code it shows with Quick Connect in Jellyfin, or sign in with your username and password. The password goes only to your server and isn't kept.
+- **Plex:** go to [plex.tv/link](https://plex.tv/link), sign in, and enter the code it shows. Every server you can use is added, including ones shared with you.
+
+Its movies and shows get rows of their own in **Movies & TV**, come up in search, and are the first source for any title it holds. Files play as they are; Homestand never asks the server to convert them. What you watch in Homestand isn't marked as watched on the server. Away from home, Plex may ask for a Plex Pass or Remote Watch Pass.
+
+This is new, and has been tested against stand-ins rather than many real servers. If yours doesn't work, please [open an issue](https://github.com/Matt-washere/homestand/issues).
 
 ### Show only your channels
 
@@ -240,7 +256,7 @@ The guide comes from your provider, and many don't cover every channel. Homestan
 Try another channel first. If only one fails, it's probably offline. If they all fail, check that your subscription is active and that you're not over your provider's device limit.
 
 **Does my history sync between computers?**
-Yes, if you connect your own Trakt app: see [Trakt sync](#trakt-sync). Homestand has no accounts of its own. You can also move everything with a backup file under **Settings → Profile and backup**.
+Yes, if you connect your own Trakt app: see [Trakt sync](#trakt-sync). Homestand has no accounts of its own. You can also move everything with a backup file under **Settings → Profiles and backup**.
 
 **Does it work on Mac, Linux or phones?**
 No. It runs on Windows and Android TV, and the Android TV version has only been tested on the NVIDIA Shield so far.
@@ -249,7 +265,7 @@ No. It runs on Windows and Android TV, and the Android TV version has only been 
 
 Your playlist and watch history stay on your PC in `%APPDATA%\Homestand`, or on the TV in the app's own storage. On the TV, logins and links aren't encrypted, but other apps can't read them. Xtream logins, playlist links and add-on links in your settings are encrypted for your Windows account. The cached channel list isn't encrypted and can contain your provider's links, so don't share that folder.
 
-**Settings → Profile and backup** saves your Library, history, likes and settings to one file, by hand or automatically each day, and restores it on another computer. Backups can include your playlist logins and add-on links, which aren't encrypted in the file, so keep it private or leave them out.
+**Settings → Profiles and backup** saves your Library, history, likes and settings to one file, by hand or automatically each day, and restores it on another computer. Backups can include your playlist logins and add-on links, which aren't encrypted in the file, so keep it private or leave them out.
 
 Homestand connects to:
 
@@ -258,7 +274,8 @@ Homestand connects to:
 - **Cinemeta, Metahub and IMDb,** for posters, descriptions, genres and ratings. Cinemeta and Metahub are sent the title or IMDb number. You can turn this off in Settings.
 - **IMDb's title suggestions,** for search: what you type is sent when the popular titles don't already match it. Also when you press an actor's or director's name, to find who that is.
 - **Wikidata,** only when you press an actor's or director's name, for their other movies and shows. It's sent that person's IMDb number.
-- **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got. With **Same source on every device** turned on, it also keeps the file names of the sources you last played, on a private list.
+- **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got. With **Same source on every device** turned on, it also keeps the file names of the sources you last played, and the watch orders you follow, on a private list.
+- **Your Jellyfin or Plex server,** only if you connect one. For Plex, also plex.tv, to sign in and find where your server is.
 - **YouTube,** when you press Trailer, or while you browse if you turn on **Play trailers while browsing**. Trailers play in YouTube's own embedded player. For anime it's also asked for the trailers' titles, to find a dubbed one; you can turn that off in Settings.
 - **IntroDB,** for where an episode's intro, recap and credits are. It's sent the show's IMDb number, season and episode. You can turn this off in Settings.
 - **TVmaze and AniList,** only when you open a show's release schedule. TVmaze is sent the show's IMDb number; AniList is sent the name of an anime when no other source has its next date.

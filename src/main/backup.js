@@ -9,12 +9,13 @@ const os = require('os');
 const path = require('path');
 const store = require('./store');
 const addons = require('./addons');
+const profiles = require('./profiles');
 const sports = require('./sports');
 const { isWeb, str, list } = addons;
 
 const KEEP = 14; // automatic copies kept per computer
 // Logins have their own choice; the rest only makes sense on the device it was set on.
-const NOT_PREFS = ['sources', 'addons', 'trakt', 'ffmpegDir', 'hdr', 'backupDir', 'backupLinks', 'guideBackup', 'downloadDir', 'smallBox'];
+const NOT_PREFS = ['sources', 'addons', 'trakt', 'trakts', 'profiles', 'profile', 'servers', 'ffmpegDir', 'hdr', 'backupDir', 'backupLinks', 'guideBackup', 'downloadDir', 'smallBox'];
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const pairs = (v) => Object.entries(obj(v)).filter(([k]) => k !== '__proto__');
 const num = (v) => (Number.isFinite(+v) ? +v : 0);
@@ -31,10 +32,12 @@ function count(st) {
   return { saved: list(obj(st.fav).movie).length + list(obj(st.fav).series).length, channels: list(obj(st.fav).live).length, watched: done, started: Object.keys(obj(st.progress)).length - done, liked: Object.keys(obj(st.rate)).length };
 }
 
+// "state" is the first profile's, which is all that versions without profiles know of. The others follow.
 function make(links) {
   const s = store.load();
+  const more = profiles.all().length > 1 ? { profiles: profiles.all().map((p) => ({ ...p, ...(p.id === 'main' ? {} : { state: store.stateOf(p.id) }) })) } : {};
   const prefs = Object.fromEntries(Object.keys(store.DEFAULTS).filter((k) => !NOT_PREFS.includes(k)).map((k) => [k, s[k]]));
-  return { app: 'homestand', backup: 1, made: new Date().toISOString(), device: process.platform, marks: marks(), state: store.getState(), prefs, ...(links ? { links: { sources: s.sources, addons: s.addons } } : {}) };
+  return { app: 'homestand', backup: 1, made: new Date().toISOString(), device: process.platform, marks: marks(), state: store.stateOf('main'), ...more, prefs, ...(links ? { links: { sources: s.sources, addons: s.addons } } : {}) };
 }
 const day = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const fileName = () => `Homestand backup ${day()}.json`;
@@ -52,7 +55,10 @@ function parse(text) {
   if (!(d.backup <= 1)) throw new Error('That backup was made by a newer version. Update Homestand first.');
   return d;
 }
-const about = (d) => ({ made: Date.parse(d.made) || 0, ...count(d.state), playlists: list(obj(d.links).sources).length, addons: list(obj(d.links).addons).length });
+const states = (d) => [d.state, ...list(d.profiles).filter((p) => p && p.id !== 'main' && p.state).map((p) => p.state)];
+const total = (l) => l.map(count).reduce((a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, a[k] + b[k]])));
+const here = () => total(profiles.all().map((p) => store.stateOf(p.id)));
+const about = (d) => ({ made: Date.parse(d.made) || 0, ...total(states(d)), playlists: list(obj(d.links).sources).length, addons: list(obj(d.links).addons).length });
 
 function cleanSource(s) {
   if (!s || !/^[\w-]{4,20}$/.test(s.id)) return null;
@@ -91,9 +97,22 @@ function addLinks(links) {
   return n;
 }
 
-function addHistory(d) {
-  const st = store.getState();
-  const from = obj(d.state);
+// A backup with profiles goes back to each of them, found by name or added. One without goes to whoever is watching now.
+function addAll(d) {
+  const theirs = list(d.profiles).filter((p) => p && typeof p.name === 'string' && profiles.clean(p.name)).slice(0, profiles.MOST);
+  if (!theirs.length) { addHistory(d, d.state, store.who()); return; }
+  addHistory(d, d.state, 'main');
+  for (const p of theirs) {
+    if (p.id === 'main' || !p.state) continue;
+    const name = profiles.clean(p.name).toLowerCase();
+    let to = profiles.all().find((x) => x.id !== 'main' && (x.id === p.id || x.name.toLowerCase() === name));
+    if (!to) try { to = profiles.add(p.name); } catch { continue; } // no room for more, or the first one has that name
+    addHistory(d, p.state, to.id);
+  }
+}
+function addHistory(d, state, who) {
+  const st = store.stateOf(who);
+  const from = obj(state);
   const here = marks();
   const same = new Map(); // the backup's id for a playlist or add-on -> the id it has here
   for (const [old, m] of pairs(d.marks)) for (const [id, w] of Object.entries(here)) if (m === w && id !== old) same.set(old, id);
@@ -122,7 +141,8 @@ function addHistory(d) {
   }
   for (const [k, p] of pairs(from.picks)) if (p && !st.picks[idOf(k)]) st.picks[idOf(k)] = { addon: idOf(p.addon), video: idOf(p.video), file: str(p.file, 500), group: str(p.group, 500) };
   if (!st.use.count) for (const [k, u] of pairs(from.use)) st.use[k] = k === 'count' ? num(u) : { n: num(obj(u).n), ts: when(obj(u).ts) };
-  store.saveState(true);
+  for (const [k, o] of pairs(from.orders)) if (/^[\w-]{1,30}$/.test(k) && o && !(((st.orders || {})[k] || {}).at >= when(o.at))) (st.orders = st.orders || {})[k] = { on: !!o.on, by: o.by === 'made' ? 'made' : 'story', skip: Object.fromEntries(pairs(o.skip).filter(([x]) => /^tt\d+(:\d+)?$/.test(x)).map(([x]) => [x, 1])), at: when(o.at) };
+  store.putState(who, st);
 }
 
 const COLOR = /^(#[0-9a-f]{3,8}|transparent|)$/i;
@@ -144,11 +164,11 @@ function addPrefs(d) {
 }
 
 function restore(d, { history, prefs, links }) {
-  const before = count(store.getState());
+  const before = here();
   const n = links ? addLinks(obj(d.links)) : { playlists: 0, addons: 0 };
   if (prefs) addPrefs(d);
-  if (history) addHistory(d);
-  const after = count(store.getState());
+  if (history) addAll(d);
+  const after = here();
   return { ...n, saved: after.saved - before.saved, watched: after.watched - before.watched, liked: after.liked - before.liked, ...(links && !store.load().vodMode && store.load().addons.length ? (store.save({ vodMode: 'addons' }), {}) : {}) };
 }
 
@@ -158,7 +178,7 @@ let sig = '';
 function autoSave() {
   const { backupDir: dir, backupLinks } = store.load();
   if (!dir) return;
-  if (!Object.values(count(store.getState())).some(Boolean)) return; // an empty setup must not push out good copies
+  if (!Object.values(here()).some(Boolean)) return; // an empty setup must not push out good copies
   try {
     const data = make(backupLinks);
     const now = day() + mark(JSON.stringify({ ...data, made: '' }));

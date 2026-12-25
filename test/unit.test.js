@@ -534,7 +534,7 @@ test('finished titles go to Watched, and a show comes back with a new season', a
   let l = { x: { eps: one, ended: true, status: 'Ended' }, y: { eps: [{ ...ep(1, 1, now - 5 * d), id: 'y1:1' }], ended: false, status: 'Continuing' } }; const list = async (id) => l[id];
   assert.deepEqual(await seen.sweep(list, () => false), { n: 2, back: [] }); assert.deepEqual(st.fav.movie, ['m2']); assert.deepEqual(st.fav.series, ['y']);
   assert.deepEqual(Object.keys(st.seen).sort(), ['m1', 'm3', 'x']); assert.equal(seen.caughtUp('y'), true);
-  store.toggleFav('movie', 'm1'); seen.movies(); assert.deepEqual(st.fav.movie, ['m1', 'm2'], 'starred again by hand: left alone'); saw('m1', '', now + 9e3); assert.equal(seen.movies(), 1, 'until it’s watched again');
+  assert.ok(seen.over('m1') && !seen.over('m2')); store.toggleFav('movie', 'm1'); assert.equal(seen.movies(), 1, 'one put back among the saved goes to Watched again'); assert.deepEqual(st.fav.movie, ['m2']); store.save({ moveSeen: false }); store.toggleFav('movie', 'm1'); seen.movies(); assert.ok(st.fav.movie.includes('m1'), 'unless that’s turned off'); store.save({ moveSeen: true }); seen.movies();
   l = { ...l, x: { eps: [...one.slice(0, 4), ep(3, 1, now - d), ep(3, 2, now - d), one[4]], ended: false, status: 'Continuing' } };
   assert.deepEqual((await seen.sweep(list, () => false)).back, [], 'looked at a moment ago');
   assert.deepEqual((await seen.sweep(list, () => false, true)).back, ['x'], 'asked to look again'); assert.equal(st.fav.series[0], 'x'); assert.ok(!st.seen.x && st.back.x); assert.equal(st.epCount.x, 5, 'two of seven are new');
@@ -634,4 +634,96 @@ test('sources: the sharpest first in small, popular files, then a step down, the
 test('time watched is counted by month, and skipping isn’t', () => {
   const store = require('../src/main/store'); const st = store.getState(); const was = st.time; const real = Date.now; let now = Date.UTC(2027, 0, 5); Date.now = () => now; const see = (pos, sec, kind = 'movie') => { now += sec * 1000; store.watchedFor({ key: 'm1', ref: { kind, id: 'm1' }, pos }); };
   try { delete st.time; see(0, 0); see(10, 10); see(20, 10); see(3000, 10); see(3010, 10); see(5, 10); see(15, 10); see(25, 10, 'live'); assert.deepEqual(st.time, { '2027-01': { m1: 40 } }); } finally { Date.now = real; if (was) st.time = was; else delete st.time; }
+});
+
+test('profiles: each has its own history and Trakt, even when switching in the middle of a sync or a renewed sign-in', async () => {
+  const store = require('../src/main/store'); const st0 = store.getState(); const was = { trakt: store.load().trakt, sharePicks: store.load().sharePicks }; const asked = []; let hold = null; let token = null;
+  const show = { title: 'Anna’s show', year: 2020, ids: { imdb: 'tt7100001' } };
+  const srv = require('http').createServer((q, r) => { let b = ''; q.on('data', (d) => { b += d; }).on('end', async () => {
+    const u = q.url.split('?')[0]; asked.push([u, q.headers.authorization]); r.setHeader('content-type', 'application/json');
+    if (u === '/oauth/token') { if (token) await token; return r.end(JSON.stringify({ access_token: 'renewed', refresh_token: 'r2', expires_in: 864000 })); }
+    if (hold && u === '/sync/history') await hold;
+    r.end(JSON.stringify(u === '/sync/history' ? [{ type: 'episode', watched_at: new Date(Date.now() - 6e4).toISOString(), show, episode: { season: 1, number: 1 } }] : u.includes('activities') ? { movies: { a: 1 }, episodes: {}, lists: {} } : []));
+  }); });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok)); process.env.HOMESTAND_TRAKT_API = 'http://127.0.0.1:' + srv.address().port;
+  const fresh = (n) => { const f = require.resolve('../src/main/' + n); delete require.cache[f]; return require(f); };
+  const trakt = fresh('trakt'); const profiles = fresh('profiles'); const file = (id) => JSON.parse(fs.readFileSync(store.stateFile(id), 'utf8')); const ep = 'a|series|tt7100001:1:1'; const nap = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  try {
+    const anna = profiles.add('  Anna '); assert.equal(anna.name, 'Anna'); assert.throws(() => profiles.add('anna'), /already/); assert.throws(() => profiles.remove('main'), /first/);
+    store.save({ trakt: { id: 'x'.repeat(30), token: { access: 'mine', refresh: 'r', expires: Date.now() + 9e8 }, user: 'Me', last: 'x' } });
+    // someone else's turn while Trakt's answer is still on its way
+    let go; hold = new Promise((ok) => { go = ok; }); const sync = trakt.sync(true).then(() => 'done', (e) => e.message); await nap(60);
+    assert.equal(await profiles.use(anna.id), true); assert.equal(await profiles.use(anna.id), false); assert.ok(!trakt.status().on && trakt.status().keys, 'the app’s codes come along, the sign-in doesn’t');
+    go(); hold = null; assert.match(await sync, /else is watching/); assert.ok(!store.getState().progress[ep]); assert.equal(store.load().trakt.error, undefined);
+    store.setProgress({ key: 'a|movie|tt7100009', ref: { kind: 'movie', id: 'a|movie|tt7100009' }, title: 'Hers', pos: 5, dur: 100 });
+    // her sign-in is being renewed as she leaves: the new one is kept for her
+    store.save({ trakt: { ...store.load().trakt, user: 'Anna', token: { access: 'hers', refresh: 'r1', expires: Date.now() - 1000 } } });
+    let give; token = new Promise((ok) => { give = ok; }); trakt.sync(true).catch(() => {}); await nap(40); const back = profiles.use('main'); await nap(4300); give(); await back; await nap(150);
+    assert.equal(store.load().trakt.token.access, 'mine'); assert.equal(store.load().trakts[anna.id].trakt.token.access, 'renewed'); assert.equal(trakt.status().user, 'Me');
+    assert.ok(!store.getState().progress['a|movie|tt7100009']); await trakt.sync(true); assert.ok(store.getState().progress[ep], 'mine comes to me'); assert.equal(asked.at(-1)[1], 'Bearer mine'); store.saveState(true);
+    assert.ok(file(anna.id).progress['a|movie|tt7100009'] && !file(anna.id).progress[ep]);
+    // a backup holds both, no sign-ins, and goes back to the right ones
+    const backup = fresh('backup'); const text = JSON.stringify(backup.make(false)); assert.ok(!/mine|renewed|xxxxxxxx/.test(text)); profiles.remove(anna.id); assert.ok(!fs.existsSync(store.stateFile(anna.id)) && !store.load().trakts[anna.id]);
+    backup.restore(backup.parse(text), { history: true }); const again = profiles.all().find((p) => p.name === 'Anna'); assert.ok(file(again.id).progress['a|movie|tt7100009'] && !file(again.id).progress[ep]); assert.ok(!store.getState().progress['a|movie|tt7100009']);
+    profiles.remove(again.id);
+  } finally { store.save({ ...was, profiles: [], profile: 'main', trakts: {} }); delete process.env.HOMESTAND_TRAKT_API; srv.close(); Object.assign(store.getState(), st0); }
+});
+
+test('watch orders: found by name, in both orders, checked off by what was watched, and shared between devices', async () => {
+  const orders = require('../src/main/orders'); const store = require('../src/main/store'); const list = require('../src/main/orders.json'); const st = store.getState(); const kept = JSON.stringify([st.progress, st.orders || {}, st.seen]);
+  try {
+    for (const o of list) { assert.ok(o.items.length > 1, o.id); for (const i of o.items) assert.ok(/^tt\d+$/.test(i.id) && /^\d{4}-\d\d-\d\d$/.test(i.d) && ['movie', 'series'].includes(i.k), o.id + ' ' + i.n); }
+    for (const [q, want] of [['star w', 'Star Wars'], ['how to watch Star Wars in order', 'Star Wars'], ['DUNE', 'Dune'], ['zz', undefined], ['cars', undefined]]) assert.equal(orders.find(q).map((o) => o.name)[0], want, q);
+    const films = list.find((o) => o.items.every((i) => i.k === 'movie' && i.d < '2026-01-01') && o.items.some((i, n) => n && i.d < o.items[n - 1].d)); const id = films.id; st.progress = {}; st.seen = {}; st.orders = {};
+    let o = await orders.get(id); assert.equal(o.next.name, films.items[0].n); o = await orders.set({ id, on: true, by: 'made' }); assert.deepEqual(o.items.map((i) => i.name), [...films.items].sort((a, b) => (a.d < b.d ? -1 : 1)).map((i) => i.n));
+    o = await orders.set({ id, by: 'story' }); const uid = 'a|movie|' + films.items[0].id; store.setProgress({ key: uid, ref: { kind: 'movie', id: uid }, pos: 99, dur: 100 }); o = await orders.get(id); assert.deepEqual([o.n, o.next.name], [1, films.items[1].n]);
+    o = await orders.set({ id, skip: { key: films.items[1].id, on: true } }); assert.equal(o.of, films.items.length - 1); assert.notEqual(o.next && o.next.name, films.items[1].n);
+    const trakt = require('../src/main/trakt'); const sent = trakt.readPicks(trakt.writePicks(new Map(orders.out()))); st.orders = {}; for (const [k, p] of sent) assert.ok(orders.take(k, p)); o = await orders.get(id); assert.ok(o.on && o.items[1].skip);
+    const mine = await orders.followed(); assert.deepEqual([mine.length, mine[0].oid, !!mine[0].next], [1, id, true]); assert.equal((await orders.cards())[0].oid, id, 'the ones followed come first');
+  } finally { [st.progress, st.orders, st.seen] = JSON.parse(kept); }
+});
+
+test('a source that won’t open is followed by one no bigger and no sharper', () => {
+  const { after } = require('../src/main/rank'); const s = (n, t, gb) => ({ n, how: 'play', name: t, text: '', file: `Film.2021.${t}.${n}.WEB-DL.mkv`, size: gb * 1e9 });
+  const list = [s(1, '2160p', 60), s(2, '2160p', 14), s(3, '1080p', 6)]; const tried = (...n) => new Set(n.map((i) => list[i - 1].file));
+  assert.equal(after(list, tried(2), 2).n, 3); assert.equal(after(list, tried(1), 2).n, 2); assert.equal(after(list, tried(2, 3), 2).n, 1, 'better than nothing'); assert.equal(after(list, tried(1, 2, 3), 2), null);
+});
+
+test('Jellyfin and Plex: signing in, finding titles, playing the file itself, and never showing a key', async () => {
+  const pretend = require('./pretend/servers'); const store = require('../src/main/store'); const was = { addons: store.load().addons, servers: store.load().servers }; const st0 = JSON.stringify(store.getState().picks);
+  const movies = [{ id: 'm1', imdb: 'tt1160419', name: 'Dune', year: 2021 }, { id: 'm2', name: 'Holiday 2019', year: 2019 }]; const shows = [{ id: 'n7', imdb: 'tt0903747', name: 'Breaking Bad', year: 2008, eps: [[1, 1], [1, 2, 3], [2, 1]] }];
+  const j = await pretend.jellyfin({ movies: [...movies, ...Array.from({ length: 1100 }, (_, n) => ({ id: 'x' + n, imdb: 'tt99' + (10000 + n), name: 'Filler ' + n, year: 2000, added: '2020-01-01T00:00:00Z' }))], shows }); const p = await pretend.plex({ movies, shows: [{ ...shows[0], eps: [[1, 1], [1, 2], [2, 1]] }] });
+  Object.assign(process.env, { HOMESTAND_PLEX_API: p.api, HOMESTAND_SERVER_EVERY: '30' }); const names = ['servers', 'addons', 'vod']; const kept = names.map((n) => { const f = require.resolve('../src/main/' + n); const c = require.cache[f]; delete require.cache[f]; return [f, c]; });
+  const servers = require('../src/main/servers'); const vod = require('../src/main/vod'); const later = (f, ms) => new Promise((ok) => setTimeout(() => ok(f()), ms));
+  try {
+    store.save({ addons: [], servers: [] });
+    await assert.rejects(servers.start({ type: 'jellyfin', address: 'http://127.0.0.1:9' }), /Couldn’t reach/); await assert.rejects(servers.start({ type: 'jellyfin', address: p.api }), /isn’t a Jellyfin|reach|error/);
+    // a wrong password, then the right one; then the same server again with a code, which replaces the first
+    let s = await servers.start({ type: 'jellyfin', address: j.url.slice(7) + '/web/#/home' }); assert.deepEqual([s.code, s.name], ['482913', 'Den']); await assert.rejects(servers.password({ user: 'sam', pass: 'no' }), /isn’t right/); assert.deepEqual(await servers.password({ user: 'sam', pass: 'pw1' }), ['Den']); assert.ok(!JSON.stringify(store.load().servers).includes('pw1'));
+    await servers.start({ type: 'jellyfin', address: j.url }); const [added] = await Promise.all([servers.wait(), later(() => { j.approve = true; }, 90)]); assert.deepEqual(added, ['Den']);
+    s = await servers.start({ type: 'plex' }); assert.deepEqual([s.code, s.url], ['WXYZ', 'plex.tv/link']); const [attic] = await Promise.all([servers.wait(), later(() => { p.approve = true; }, 90)]); assert.deepEqual(attic, ['Attic']);
+    await servers.start({ type: 'plex' }); const off = servers.wait(); servers.cancel(); await assert.rejects(off, /cancelled/); assert.equal(servers.all().length, 2); assert.ok(!/SECRET|KEY|http/.test(JSON.stringify(servers.publicList())));
+    const [den, at] = servers.all().map((x) => x.id);
+    // rows, search, and details for a title nobody else knows
+    const cats = vod.catalogs(); assert.deepEqual(cats.map((c) => c.title), ['Den movies', 'Den TV shows', 'Attic movies', 'Attic TV shows']); let r = await vod.browse({ key: cats[0].key, limit: 24 }); assert.equal(r.items[0].name, 'Dune'); r = await vod.browse({ key: cats[0].key, offset: 1090, limit: 24 }); assert.equal(r.items.length, 12, 'past the first thousand');
+    r = await vod.search('dune'); assert.deepEqual(r.movie.map((x) => x.id), ['a|movie|tt1160419']); assert.equal((await vod.search('breaking b')).series.length, 1); r = await vod.search('holiday'); assert.equal(r.movie.length, 2); const d = await vod.details(r.movie[0].id); assert.deepEqual([d.name, d.plot, d.runtime], ['Holiday 2019', 'A story.', 120]);
+    assert.deepEqual((await vod.episodes('a|series|tt0903747')).map((e) => [e.s, e.e]), [[1, 1], [1, 2], [2, 1]]);
+    // the file, with the key in a header; two episodes in one file; subtitles beside it
+    const ref = { kind: 'episode', id: 'a|series|tt0903747:1:3', show: 'a|series|tt0903747', s: 1, e: 3 }; assert.deepEqual((await vod.streamers(ref)).map((x) => x.name), ['Den', 'Attic']);
+    let l = await vod.ranked({ addon: den, ref }); assert.equal(l.length, 1); assert.match(l[0].name, /Den\n2160p/); assert.match(l[0].text, /Breaking Bad S1E2\.mkv[\s\S]*HDR/); assert.ok(!/SECRET|http/.test(JSON.stringify(l)));
+    let t = await vod.resolve({ ...ref, pick: l[0].n }); assert.ok(!/SECRET/.test(t.url) && /JFSECRET1/.test(t.headers.Authorization)); assert.equal(t.video.size, 3000); assert.ok(!/SECRET|http/.test(JSON.stringify(t.pick))); let subs = await vod.findSubs(null, t); assert.equal(subs.list[0].lang, 'eng'); assert.equal((await vod.loadSubs(0))[0].t, 'Hello from Den');
+    vod.setPick(ref, t.pick); t = await vod.resolve({ kind: 'episode', id: 'a|series|tt0903747:2:1', show: 'a|series|tt0903747', s: 2, e: 1 }); assert.equal(t.pick.addon, den, 'the next episode comes from there too');
+    const film = { kind: 'movie', id: 'a|movie|tt1160419' }; l = await vod.ranked({ addon: at, ref: film }); t = await vod.resolve({ ...film, pick: l[0].n }); assert.ok(t.url.startsWith(p.url) && !/KEY/.test(t.url)); assert.equal(t.headers['X-Plex-Token'], 'SERVERKEY'); subs = await vod.findSubs(null, t); assert.equal((await vod.loadSubs(0))[0].t, 'Hello from Plex');
+    assert.equal(p.impostor, 0, 'no key for a machine that isn’t the right one'); assert.ok(!j.log.some((x) => /token|key/i.test(x.q)));
+    assert.deepEqual(await vod.ranked({ addon: den, ref: { kind: 'movie', id: 'a|movie|tt0000001' } }), []);
+    j.token = 'other'; await assert.rejects(vod.ranked({ addon: den, ref: film, again: true }), /signed this device out/); j.down = true; await assert.rejects(vod.ranked({ addon: den, ref: film, again: true }), (e) => /Couldn’t reach Den/.test(e.message) && !/127\.0/.test(e.message));
+    assert.ok(!/JFSECRET|SERVERKEY|ACCOUNTKEY/.test(JSON.stringify(require('../src/main/backup').make(true)))); servers.remove(den); assert.equal(vod.catalogs().length, 2);
+  } finally { store.save(was); store.getState().picks = JSON.parse(st0); for (const [f, c] of kept) { if (c) require.cache[f] = c; else delete require.cache[f]; } delete process.env.HOMESTAND_PLEX_API; delete process.env.HOMESTAND_SERVER_EVERY; j.close(); p.close(); }
+});
+
+test('an update lists what every skipped version brought, newest first', () => {
+  const update = require('../src/main/update'); const rel = (v, body, more) => ({ tag_name: 'v' + v, body, ...more });
+  const l = [rel('1.9.0', '- too old'), rel('1.11.0', '* **Second** thing\ntext\n- [Linked](https://x/y) thing'), rel('1.12.0', '- ' + 'long '.repeat(60)), rel('1.12.1', '- not yet'), rel('1.10.0', '- mine'), rel('1.11.5', '- hidden', { draft: true })];
+  const got = update.between(l, '1.10.0', '1.12.0'); assert.deepEqual(got.map((x) => x.version), ['1.12.0', '1.11.0']); assert.deepEqual(got[1].notes, ['Second thing', 'Linked thing']); assert.ok(got[0].notes[0].length > 250, 'not cut short');
+  assert.deepEqual(update.between(null, '1.10.0', '1.12.0'), []); assert.deepEqual(update.between([rel('1.11.0', 'no list')], '1.10.0', '1.12.0'), []);
 });

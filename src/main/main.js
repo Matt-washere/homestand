@@ -27,6 +27,9 @@ const sports = require('./sports');
 const media = require('./media');
 const addons = require('./addons');
 const vod = require('./vod');
+const orders = require('./orders');
+const profiles = require('./profiles');
+const servers = require('./servers');
 const importer = require('./importer');
 const backup = require('./backup');
 const trakt = require('./trakt');
@@ -49,11 +52,11 @@ const send = (ch, d) => { if (win && !win.isDestroyed()) win.webContents.send(ch
 function publicSettings() {
   const s = store.load();
   // Passwords and add-on links stay in this process; the window only learns whether one is set.
-  const { trakt: _t, ...rest } = s; // Trakt's codes stay here too
-  return { ...rest, trakt: trakt.status(), addons: addons.publicList(), sources: s.sources.map(({ password, ...r }) => ({ ...r, hasPassword: !!password })) };
+  const { trakt: _t, trakts: _ts, profiles: _p, profile: _w, ...rest } = s; // Trakt's codes stay here too
+  return { ...rest, trakt: trakt.status(), servers: servers.publicList(), addons: addons.publicList(), sources: s.sources.map(({ password, ...r }) => ({ ...r, hasPassword: !!password })) };
 }
 const boot = () => ({
-  settings: publicSettings(), status: catalog.status(), counts: catalog.counts(),
+  settings: publicSettings(), profiles: profiles.status(), status: catalog.status(), counts: catalog.counts(),
   leagues: Object.entries(sports.LEAGUES).map(([id, l]) => ({ id, name: l.name })), sportsExtras: Object.entries(sports.EXTRAS).map(([id, name]) => ({ id, name })), ffmpeg: media.check(), version: app.getVersion(), updates: !!handlers['update:news']
 });
 
@@ -71,6 +74,8 @@ async function trailersOf(id, kind) {
   const { ids, anime } = await (vod.mine(id) ? vod.trailersFor(id) : info.trailers(kind, id)).catch(() => ({ ids: [] }));
   return (anime && store.load().trailerDub !== false ? await dubs.first(ids) : ids).slice(0, 5);
 }
+// Someone who hasn't chosen where movies come from has now.
+const serverAdded = async (added) => { if (!store.load().vodMode) await handlers['vod:mode']('addons'); return { ...boot(), added }; };
 const viaAddons = () => store.load().vodMode === 'addons';
 // Everything else someone has been in, as cards. From a playlist, only what's in it.
 async function worksOf(name, id) {
@@ -145,7 +150,7 @@ async function library() {
   const over = titles(Object.entries(st.seen).sort((a, b) => b[1] - a[1]).map(([id]) => id));
   for (const c of over) c.next = label.get(c.id) || ''; // it came back after all
   const liked = titles(Object.entries(st.rate).sort((a, b) => b[1].ts - a[1].ts).map(([id]) => id));
-  return { next, later, fav, liked, seen: over };
+  return { next, later, fav, liked, seen: over, orders: viaAddons() ? await orders.followed() : [] };
 }
 
 // The right-now Home: what's in progress, your channels, and saved titles split into new episodes and not started.
@@ -244,6 +249,36 @@ const KEPT_SUBS = 1e6; // numbers from here up are subtitles saved with a downlo
 const nowPlaying = (sid) => { if (!playing || playing.sid !== sid) throw new Error('Wait until the video has opened.'); return playing; };
 const downloadDir = () => store.load().downloadDir || path.join(process.env.HOMESTAND_DATA ? app.getPath('userData') : app.getPath('videos'), 'Homestand');
 
+// One go at opening something. my: which call of 'open' this is for. o: { used, wait } for vod.resolve.
+async function openOne(ref, my, o) {
+  // Something downloaded plays from this PC, unless a source was picked by hand.
+  const kept = !ref.pick && ref.kind !== 'live' ? downloads.forRef(ref) : null;
+  if (!kept || kept.missing) await downloads.giveWay();
+  const target = kept && !kept.missing ? kept : vod.mine(ref.id) ? await vod.resolve(ref, null, o) : await catalog.resolve(ref);
+  target.wait = o.wait;
+  if (my !== openCount) throw new Error('superseded'); // looking up a source can take a while; something else was started
+  const r = await media.open(ref, target);
+  playing = { sid: r.sid, what: subtitleId(ref), target, ref };
+  heard.stop();
+  ahead.stop();
+  // Listening for the intro: episodes only. On a PC ffmpeg does the listening, on a TV Android's player does.
+  if (ref.kind === 'episode' && store.load().introListen !== false && (media.ffmpegPath() || media.listen)) {
+    const sid = r.sid;
+    heard.start({ sid, key: heardKey(), id: ref.id, ffmpeg: media.ffmpegPath(), tell: (intro) => send('heard', { sid, intro }) });
+  }
+  if (target.addon) {
+    // Add-ons answer with a short clip ("downloading", "limit reached") when the real video isn't available.
+    r.notice = r.duration > 0 && r.duration < 150 && !(ref.runtime > 0 && ref.runtime < 5);
+    if (!r.notice) { vod.remember(ref.show || ref.id); vod.setPick(ref, target.pick); }
+  }
+  // For deciding on subtitles when the file doesn't say what language it's in.
+  r.anime = !!(ref.kind !== 'live' && (title(ref.show || ref.id) || {}).anime);
+  r.dub = /\bdub(bed)?\b/i.test((target.video && target.video.file) || '');
+  if (ref.kind === 'live') store.addRecent(ref.id);
+  if (blocker === null) blocker = powerSaveBlocker.start('prevent-display-sleep');
+  return r;
+}
+
 const handlers = {
   boot,
   list: (q) => catalog.list(q),
@@ -256,6 +291,7 @@ const handlers = {
     const pr = store.getState().progress;
     if (d.eps) store.setEpCount(id, d.eps.filter((e) => !e.soon && !e.tba).length); // opening a show clears its "new episodes" badge
     d.rate = (store.getState().rate[id] || {}).v || '';
+    if (!d.fav && seen.over(id)) d.fav = 'seen';
     d.progress = Object.fromEntries([id, ...(d.eps || []).map((e) => e.id)].filter((k) => pr[k]).map((k) => [k, pr[k]]));
     return d;
   },
@@ -272,6 +308,7 @@ const handlers = {
   },
   restart: () => { store.saveState(true); app.relaunch(); app.quit(); },
   fav: async ({ kind, id }) => {
+    if (kind !== 'live' && seen.over(id) && !store.getState().fav[kind].includes(id)) return 'seen'; // finished: it's there, under Watched
     const on = store.toggleFav(kind, id);
     if (on && vod.mine(id)) { vod.remember(id); vod.episodes(id).then((e) => store.setEpCount(id, e.length)).catch(() => {}); return on; }
     const it = catalog.get(id);
@@ -279,6 +316,10 @@ const handlers = {
     return on;
   },
   library,
+  // Watch orders. orders: cards for a search, or all of them.
+  orders: (q) => orders.cards(q == null ? undefined : String(q)),
+  order: (id) => orders.get(String(id)),
+  'order:set': (q) => orders.set(q),
   'seen:refresh': async () => { const { n, back } = await lookSeen(true); return { n, back: titles(back).map((c) => c.name) }; },
   used: (kind) => store.used(kind),
   rate: ({ id, v }) => { if (vod.mine(id)) vod.remember(id); store.rate(id, v); },
@@ -293,7 +334,8 @@ const handlers = {
     if (!id) return { moved: false };
     if (!on) { seen.forget(show || id); return { moved: false }; }
     const p = store.getState().progress[id];
-    return { moved: show ? (await seen.check(show, showList)) === true : seen.mark(id, 'movie', p.ts) };
+    const moved = show ? (await seen.check(show, showList)) === true : seen.mark(id, 'movie', p.ts);
+    return { moved, over: seen.over(show || id) };
   },
   // Trakt: the user's own app codes, then a code typed in at trakt.tv/activate.
   'trakt:keys': ({ id, secret }) => {
@@ -323,35 +365,33 @@ const handlers = {
     }
   },
   hide: (id) => store.hide(id),
-  open: async (ref) => {
+  // An add-on's copy that won't open, or is only a short notice, is followed by up to two others. only: just this one.
+  open: async ({ only, ...ref }) => {
     const my = ++openCount;
-    // Something downloaded plays from this PC, unless a source was picked by hand.
-    const kept = !ref.pick && ref.kind !== 'live' ? downloads.forRef(ref) : null;
-    if (!kept || kept.missing) await downloads.giveWay();
-    const target = kept && !kept.missing ? kept : vod.mine(ref.id) ? await vod.resolve(ref) : await catalog.resolve(ref);
-    if (my !== openCount) throw new Error('superseded'); // looking up a source can take a while; something else was started
-    const r = await media.open(ref, target);
-    playing = { sid: r.sid, what: subtitleId(ref), target, ref };
-    heard.stop();
-    ahead.stop();
-    // Listening for the intro: episodes only. On a PC ffmpeg does the listening, on a TV Android's player does.
-    if (ref.kind === 'episode' && store.load().introListen !== false && (media.ffmpegPath() || media.listen)) {
-      const sid = r.sid;
-      heard.start({ sid, key: heardKey(), id: ref.id, ffmpeg: media.ffmpegPath(), tell: (intro) => send('heard', { sid, intro }) });
+    const go = !only && vod.mine(ref.id) && store.load().tryNext !== false;
+    const tried = [];
+    let why = null; // the first thing that went wrong, which is what the viewer hears if nothing works
+    for (let q = ref; ; ) {
+      const used = {};
+      let r = null;
+      let e = null;
+      try { r = await openOne(q, my, { used, wait: go && tried.length < 2 ? 25000 : 60000 }); } catch (x) { e = x; }
+      if (e && (e.message === 'superseded' || my !== openCount)) throw new Error('superseded');
+      if (r && !(r.notice && go)) return tried.length ? { ...r, instead: q.copy } : r;
+      if (e && (!go || !used.n)) throw why || e;
+      why = why || e;
+      tried.push(used.n);
+      const next = tried.length < 3 ? await vod.another(ref, tried) : null;
+      if (my !== openCount) throw new Error('superseded');
+      if (!next && !r && tried.length === 1) return openOne({ ...ref, pick: used.n }, my, { wait: 60000 }); // the only one there is: give it all the time it needs
+      if (!next) { if (r) return r; throw why || e; }
+      send('opening', { copy: { tier: next.tier, bytes: next.bytes } });
+      q = { ...ref, pick: next.n, copy: { tier: next.tier, bytes: next.bytes } };
     }
-    if (target.addon) {
-      // Add-ons answer with a short clip ("downloading", "limit reached") when the real video isn't available.
-      r.notice = r.duration > 0 && r.duration < 150 && !(ref.runtime > 0 && ref.runtime < 5);
-      if (!r.notice) { vod.remember(ref.show || ref.id); vod.setPick(ref, target.pick); }
-    }
-    // For deciding on subtitles when the file doesn't say what language it's in.
-    r.anime = !!(ref.kind !== 'live' && (title(ref.show || ref.id) || {}).anime);
-    r.dub = /\bdub(bed)?\b/i.test((target.video && target.video.file) || '');
-    if (ref.kind === 'live') store.addRecent(ref.id);
-    if (blocker === null) blocker = powerSaveBlocker.start('prevent-display-sleep');
-    return r;
   },
+
   subtitle: (q) => media.subtitle(q),
+  peekAt: (q) => (media.peek ? media.peek(q) : null),
   'subs:find': async (sid) => {
     if (!playing || playing.sid !== sid) return { list: [] };
     if (!playing.target.local) return vod.findSubs(playing.what, playing.target);
@@ -392,6 +432,7 @@ const handlers = {
   'stream:copy': (sid) => {
     const { target } = nowPlaying(sid);
     if (target.local) throw new Error('This is playing from your PC, so it has no link.');
+    if (target.pick && servers.all().some((s) => s.id === target.pick.addon)) throw new Error('This is from your own server, and its link only works signed in.');
     clipboard.writeText(target.url);
   },
   downloads: () => { const seen = store.getState().progress; return downloads.all().map((x) => ({ ...x, seen: seen[x.ref.id] && { pos: seen[x.ref.id].pos, dur: seen[x.ref.id].dur, done: !!seen[x.ref.id].done } })); },
@@ -458,18 +499,23 @@ const handlers = {
   },
   sports: async (ymd) => sports.day(ymd, store.load().leagues),
   // Looks for game channels added since the list was last loaded. Says whether there's anything new.
-  'sports:fresh': async () => { const changed = catalog.liveAge() > catalog.LIVE_STALE && await catalog.freshen(); return { changed, at: catalog.liveAt() }; },
+  'sports:fresh': async () => { const changed = catalog.liveAge() > catalog.LIVE_STALE && await Promise.race([catalog.freshen(), new Promise((ok) => setTimeout(ok, 45e3, false))]); return { changed, at: catalog.liveAt() }; },
   'sports:networks': () => { const s = store.load(); return sports.networks([...s.leagues, ...s.sportsExtra]); },
   'sports:channels': (g) => sports.channelsFor(g),
   'sports:teams': (id) => sports.teams(String(id)),
   'settings:save': (p) => {
-    const { sources, addons: _a, vodMode, trakt: _t, ...rest } = p; // these have their own calls below
+    const { sources, addons: _a, vodMode, trakt: _t, trakts: _ts, profiles: _p, profile: _w, servers: _s, ...rest } = p; // these have their own calls below
     store.save(rest);
     if (rest.zoom) applyZoom();
     if (rest.fetchInfo) catalog.refreshFacts();
     if (rest.guideBackup) catalog.refreshGuide(false); else if (rest.guideBackup === false) catalog.dropBackup();
     return boot();
   },
+  // Profiles. use: true when someone else's turn began, and the page should start afresh.
+  'profile:add': (name) => { profiles.add(name); return boot(); },
+  'profile:rename': (q) => { profiles.rename(q); return boot(); },
+  'profile:remove': (id) => { profiles.remove(String(id)); return boot(); },
+  'profile:use': async (id) => { if (id !== store.who()) { cast.end(); await handlers.close(); } const other = await profiles.use(String(id)); if (other) setTimeout(sweepSeen, 5000); return other; },
   'source:save': (inp) => {
     const s = validateSource(inp);
     const cfg = store.load();
@@ -511,6 +557,12 @@ const handlers = {
   },
   'vod:trailer:web': async (id) => { const [v] = await trailersOf(id); if (v) shell.openExternal(`https://www.youtube.com/watch?v=${v}`); },
   'vod:web': (n) => { const u = vod.webLink(n); if (u) shell.openExternal(u); },
+  // Their own Jellyfin or Plex server.
+  'server:start': (q) => servers.start(q),
+  'server:wait': async () => serverAdded(await servers.wait()),
+  'server:password': async (q) => serverAdded(await servers.password(q)),
+  'server:cancel': () => servers.cancel(),
+  'server:remove': (id) => { servers.remove(String(id)); return boot(); },
   'addon:add': async (link) => { const name = await addons.install(link); return { ...boot(), name }; },
   'addon:remove': (id) => { addons.remove(id); return boot(); },
   'addon:move': ({ id, by }) => { addons.move(id, by); return boot(); },
@@ -673,6 +725,8 @@ else {
     let newsT;
     vod.quietly(media.calm);
     vod.onPick(trakt.picked);
+    orders.onSet(trakt.picked);
+    orders.onNews(() => send('trakt', { lists: true }));
     vod.onNews(() => { clearTimeout(newsT); newsT = setTimeout(() => send('trakt', { lists: true }), 1500); }); // a show's episodes changed since last time
     await media.start();
     media.setSubs((d) => send('subs', d));

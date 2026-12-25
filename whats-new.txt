@@ -1,9 +1,9 @@
-Sources start with the best picture there is, in the smaller files many people use, then one a step down. Settings, Movies and add-ons, can put easier-to-play ones first instead, or keep the add-on’s own order
-What you watched on another device shows up as the app opens, and again whenever you come back to it (with Trakt)
-Same source on every device: Resume plays the file you last used, even if that was on your TV. Turn it on under Trakt in Settings
-Movies & TV remembers its rows, so they’re there as soon as you open it
-Uses less memory when your movies and shows come from add-ons
-Lower usage, in Settings under Interface: for older or slower PCs, keeps much less video in memory and stops moving artwork
-Trailers stop when you switch to another window or minimize the app, and carry on when you come back
-Fixed: episodes watched on another device could go missing, because Trakt changed how it lists them
-Fixed: an episode you’d already watched elsewhere still showed as new, and its show dropped out of Continue watching
+Watch in order: search for something like Star Wars, Dune or Marvel, and a card shows how to watch all of it, films and shows, in story or release order. It ticks off what you’ve seen, and can stay in your Library, under Watch orders
+A tidier Library: one row with Saved, Watched, and your watch orders and downloads once you have any. TV shows, movies, anime and liked are in one list at the end
+Library: adding something you’ve finished leaves it under Watched, instead of moving it back to Saved
+Profiles: everyone gets their own Library, history, likes and Trakt. Add one in Settings, under Profiles and backup
+Your own Jellyfin or Plex server: its movies and shows get rows of their own, and it’s the first source for any title it holds. Connect it in Settings, under Movies and add-ons
+Preview pictures: point at the position bar to see that moment, for add-on sources and downloads
+When a source won’t open, a similar one is tried by itself, up to twice
+Updates: “Check for updates” lists everything you’d get, including versions you skipped. Settings, under About, can turn off the offers
+Fixed: a list could keep loading for ever after one failed request

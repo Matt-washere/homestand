@@ -16,7 +16,7 @@ const makeTitle = (x) => {
   // since: back from the player. If something newer was watched, show the episode list at that episode instead.
   async function details(kind, id, seasonWas, scroll, sourceFor, since) {
     const back = x.page();
-    const close = () => { box.remove(); view.classList.remove('under'); refresh = null; if (More.returned()) return; if (['mylist', 'home', 'vod'].includes(x.page())) x.refreshPage(); };
+    const close = () => { box.remove(); view.classList.remove('under'); refresh = null; if (More.returned()) return; if (['mylist', 'home', 'vod', 'order'].includes(x.page())) x.refreshPage(); };
     More.behind();
     document.querySelector('.details')?.remove();
     const box = h('div.details', null, h('button.btn.backb', { onclick: close }, icon('left', 16), 'Back'), h('div.spin.inline'));
@@ -43,8 +43,8 @@ const makeTitle = (x) => {
     const setWatched = async (some, want) => {
       const items = kind === 'movie' ? [{ ref: { kind: 'movie', id }, title: d.name, sub: d.year || '', logo: d.logo || '' }]
         : some.map((e) => ({ ref: { kind: 'episode', id: e.id, show: id }, title: d.name, sub: epLabel(e), logo: d.logo || '' }));
-      const { moved } = await call('watched', { on: want, items });
-      if (moved) d.fav = false;
+      const { moved, over } = await call('watched', { on: want, items });
+      if (over) d.fav = 'seen'; else if (d.fav === 'seen') d.fav = false; // finished titles are in the Library too, under Watched
       items.forEach((it, i) => { if (want) P[it.ref.id] = { done: true, pos: 1, dur: 1, ts: Date.now() + i }; else delete P[it.ref.id]; });
       if (eps.length) { at = upTo(d); drawEps(); }
       paint();
@@ -76,7 +76,7 @@ const makeTitle = (x) => {
         d.trailer && h('button.btn', { onclick: () => Trailer.open(id, d.name) }, icon('clap', 18), 'Trailer'),
         kind === 'series' && Schedule.has(d) && h('button.btn', { onclick: () => Schedule.open({ ...d, id }) }, icon('calendar', 18), 'Release schedule'),
         h('div.actg', null,
-          toggle('lib', d.fav ? 'Remove from Library' : 'Add to Library', d.fav, async () => { d.fav = await call('fav', { kind, id }); paint(); toast(d.fav ? 'Added to your Library' : 'Removed from your Library'); }, true),
+          toggle('lib', d.fav === 'seen' ? 'In your Library, under Watched' : d.fav ? 'Remove from Library' : 'Add to Library', d.fav, async () => { d.fav = await call('fav', { kind, id }); paint(); toast(d.fav === 'seen' ? 'In your Library, under Watched' : d.fav ? 'Added to your Library' : 'Removed from your Library'); }, true),
           key && !e?.soon && toggle('eye', p?.done ? 'Mark unwatched' : 'Mark watched', p?.done, () => setWatched([e], !p?.done), true)),
         h('div.actg', null, toggle('thumb', d.rate === 'like' ? 'Remove like' : 'Like', d.rate === 'like', rate('like')), toggle('heart', d.rate === 'love' ? 'Remove love' : 'Love it', d.rate === 'love', rate('love'))));
     };

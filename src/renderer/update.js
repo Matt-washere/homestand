@@ -8,7 +8,7 @@ if (!window.HomestandTV) window.Update = (() => {
   const calm = () => !Player.isFull() && !document.querySelector('dialog[open]') && !Trailer.info().open && !document.activeElement?.matches('input, textarea');
 
   function offer(n) {
-    App.openSheet(h('h2', null, `Homestand ${n.version} is ready`), n.notes.length > 0 && h('ul.upnotes', null, n.notes.map((t) => h('li', null, t))),
+    App.openSheet(h('h2', null, `Homestand ${n.version} is ready`), h('div.upall', { tabindex: '0', 'aria-label': 'What’s new' }, n.all.map((v) => [n.all.length > 1 && h('h3', null, v.version), h('ul.upnotes', null, v.notes.map((t) => h('li', null, t)))])),
       h('p.dim', null, `A ${Math.round(n.size / 1e6)} MB download. Homestand closes for about a minute to install it, then opens again. Your settings and Library stay.`),
       h('div.row', null, h('button.btn.primary', { onclick: get }, 'Update now'), h('button.btn', { onclick: () => later(n) }, 'Later')));
   }
@@ -42,7 +42,7 @@ if (!window.HomestandTV) window.Update = (() => {
   api.on('update', (d) => { if (bar) bar.style.width = d.part * 100 + '%'; });
 
   async function look() {
-    if (!App.updates || going) return;
+    if (!App.updates || !App.offers || going) return;
     const n = await api.call('update:news').catch(() => null);
     if (!n) return;
     let l = null;

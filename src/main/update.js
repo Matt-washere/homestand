@@ -10,7 +10,10 @@ const { spawn } = require('child_process');
 const LATEST = 'https://api.github.com/repos/Matt-washere/homestand/releases/latest';
 const FILES = 'https://github.com/Matt-washere/homestand/releases/download/';
 
+const ALL = 'https://api.github.com/repos/Matt-washere/homestand/releases?per_page=40';
+
 let from = LATEST;
+let list = ALL;
 let files = FILES;
 let version = '';
 let dir = '';
@@ -24,6 +27,7 @@ function start(o) {
   ({ version, dir, tell } = o);
   from = o.test ? o.test.latest : LATEST;
   files = o.test ? o.test.files : FILES;
+  list = o.test ? o.test.all || '' : ALL;
   found = null;
   fs.rm(dir, { recursive: true, force: true }, () => {}); // the last update's, or half of one
 }
@@ -35,13 +39,18 @@ function newer(a, b) {
   const i = p.findIndex((n, k) => n !== q[k]);
   return i >= 0 && p[i] > q[i];
 }
+// Everything a release's page lists.
+const said = (j) => String(j.body || '').split(/\r?\n/).filter((l) => /^[-*] /.test(l)).map((l) => l.slice(2).replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*`]/g, '').trim().slice(0, 500)).filter(Boolean).slice(0, 40);
+// What comes with an update to 'to', newest first: every version after 'now', as skipping some brings those too.
+const between = (l, now, to) => (Array.isArray(l) ? l : []).filter((j) => j && !j.draft && !j.prerelease && newer(j.tag_name, now) && !newer(j.tag_name, to))
+  .sort((a, b) => (newer(a.tag_name, b.tag_name) ? -1 : 1)).map((j) => ({ version: j.tag_name.replace(/^v/, ''), notes: said(j) })).filter((x) => x.notes.length);
 // What a release offers this version, or null.
 function read(j, now) {
   if (!j || j.draft || j.prerelease || !newer(j.tag_name, now)) return null;
   const a = (Array.isArray(j.assets) ? j.assets : []).find((x) => x && /^Homestand-Setup-[\d.]+\.exe$/.test(x.name));
   const sha = a && /^sha256:([0-9a-f]{64})$/.exec(a.digest || '');
   if (!sha || !(a.size > 1e5 && a.size < 2e9) || !String(a.browser_download_url).startsWith(files)) return null;
-  const notes = String(j.body || '').split(/\r?\n/).filter((l) => /^[-*] /.test(l)).map((l) => l.slice(2).replace(/[*`]/g, '').trim().slice(0, 160)).slice(0, 6);
+  const notes = said(j);
   return { version: j.tag_name.replace(/^v/, ''), size: a.size, sha256: sha[1], url: a.browser_download_url, notes };
 }
 async function check() {
@@ -49,8 +58,13 @@ async function check() {
   if (!r) throw new Error('Couldn’t look for updates. Check the internet connection.');
   if (!r.ok && r.status !== 404) throw new Error('Couldn’t look for updates. Try again later.');
   looked = Date.now();
-  found = r.ok ? read(await r.json().catch(() => null), version) : null;
-  return found;
+  const offer = r.ok ? read(await r.json().catch(() => null), version) : null;
+  if (offer) {
+    const l = list && await fetch(list, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Homestand' }, signal: AbortSignal.timeout(10000) }).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+    offer.all = between(l, version, offer.version);
+    if (!offer.all.length) offer.all = [{ version: offer.version, notes: offer.notes }];
+  }
+  return found = offer;
 }
 // For the page: what's new, looking again when that was a while ago.
 async function news(again) { return again || Date.now() - looked > 12 * 3600e3 ? check() : found; }
@@ -110,4 +124,4 @@ async function install(quit) {
   quit();
 }
 
-module.exports = { start, check, news, get, install, read, newer };
+module.exports = { start, check, news, get, install, read, newer, between };

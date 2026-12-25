@@ -18,6 +18,13 @@ const makeSettings = (x) => {
   // ---- rows ----
   const label = (name, hint) => h('div', null, h('b', null, name), hint && h('small', null, hint));
   const row = (name, hint, ...control) => h('label.set', null, label(name, hint), ...control);
+  // Where downloads go. The Library shows it too, once there are any.
+  const folderRow = () => {
+    const at = h('small', null, '…');
+    const ask = (o) => call('download:folder', o).then((p) => { at.textContent = p; });
+    ask();
+    return h('div.set', null, h('div', null, h('b', null, 'Folder for downloads'), at), h('button.btn', { onclick: () => ask({ choose: true }) }, 'Change folder'));
+  };
   const toggle = (key, name, hint, then) => row(name, hint, h('input', { type: 'checkbox', checked: !!S().settings[key], onchange: async (e) => { await save({ [key]: e.target.checked }); then?.(); } }));
   const choose = (key, name, hint, opts, then) => row(name, hint, h('select', { onchange: async (e) => { await save({ [key]: opts[e.target.selectedIndex][0] }); then?.(); } }, opts.map(([v, t]) => h('option', { selected: v === S().settings[key] }, t))));
   // A percentage: a slider with a mouse, a list with a remote.
@@ -54,10 +61,11 @@ const makeSettings = (x) => {
       }))
     ].filter(Boolean);
   }
+  const Servers = makeServers({ sheet: x.sheet, openSheet: x.openSheet, apply, state: S });
   function content() {
     const { mode, addons, bring } = Addons.settingsParts(() => draw());
     return [card('Movies and shows', mode, bring, Addons.on() && choose('sourceOrder', 'Order of sources', 'Best picture puts the sharpest first, in smaller files many people use, then one a step down. Easiest to play prefers 1080p over big 4K files.', [['best', 'Best picture'], ['easy', 'Easiest to play'], ['addon', 'As the add-on lists them']]), toggle('fetchInfo', 'Look up posters, genres and descriptions', 'For playlist titles. Uses Cinemeta, Metahub and IMDb, which are public movie databases. The first two are sent the titles or IMDb numbers you browse. IMDb data is a 240 MB download, at most every two weeks unless many new titles appear.')),
-      h('section.sgroup', null, h('h2', null, 'Add-ons'), addons)];
+      h('section.sgroup', null, h('h2', null, 'Add-ons'), addons), Servers.card({ card, label, draw: () => draw() })];
   }
   function player() {
     const s = S().settings;
@@ -91,6 +99,9 @@ const makeSettings = (x) => {
         toggle('introAhead', 'Learn intros before you need them', 'The first time you play a show from an add-on, quietly fetches the start of the next two episodes to learn the theme song, usually in time for the first one. Uses the smallest copies that are ready, once for each show, and waits while your video is loading. Needs the setting above.'),
         toggle('skipLookup', 'Find intros and recaps online', 'Shows Skip intro and Skip recap on episodes, using IntroDB, a free community list of timings. It’s sent the show’s IMDb number, season and episode. Chapters marked in the file are used either way.'),
         !TV && toggle('pauseMin', 'Pause when minimized', 'Pauses when you minimize the window.'),
+        !TV && folderRow(),
+        !TV && toggle('peeks', 'Preview pictures', 'Shows a small picture of that moment when you point at the position bar. For add-on sources and downloads.'),
+        toggle('tryNext', 'Try another source by itself', 'When a source from an add-on won’t open, goes on to a similar one, up to twice, before asking you.'),
         TV && toggle('smooth', 'Smooth mode', 'When a movie or show from an add-on keeps stuttering, carries on from the same spot with a smaller copy: just as sharp if there is one. You can go back with one press. Only one copy is ever open at a time.'),
         TV && toggle('matchRate', 'Match the TV to the film’s frame rate', 'Stops the slight judder of 24 fps films on a 60 Hz TV. The screen goes dark for a second or two when a film starts and after it ends. Only switches when it helps; live TV never switches.')),
       !TV && card('Picture and sound', toggle('surround', '5.1 surround sound', 'Turn on if your PC is connected to a surround system. Leave off for headphones or stereo speakers.'),
@@ -133,10 +144,12 @@ const makeSettings = (x) => {
       ran.className = i.auto.error ? 'bad' : '';
     }).catch(() => {});
     const line = (name, ...more) => h('div.set', null, h('div', null, h('b', null, name), ...more));
-    const profile = card('Your profile', line('What’s saved', you), line('Space used', room));
+    const people = x.Profiles.card({ card, label, toggle, draw: () => draw() });
+    const who = S().profiles.list;
+    const profile = card(who.length > 1 ? `${who.find((p) => p.id === S().profiles.now)?.name}’s profile` : 'Your profile', line('What’s saved', you), line('Space used', room));
     const sync = traktCard();
-    if (TV) return [profile, sync, card('Backup', h('div.set', null, label('Back up or restore', 'Saves your Library, history, likes and settings to a phone or computer, or brings them back. Do this now and then, because a backup is the only copy if this TV is reset.'), h('button.btn.primary', { onclick: phoneSheet }, 'Use phone or computer')))];
-    return [profile, sync,
+    if (TV) return [people, profile, sync, card('Backup', h('div.set', null, label('Back up or restore', 'Saves your Library, history, likes and settings to a phone or computer, or brings them back. Do this now and then, because a backup is the only copy if this TV is reset.'), h('button.btn.primary', { onclick: phoneSheet }, 'Use phone or computer')))];
+    return [people, profile, sync,
       card('Backup', toggle('backupLinks', 'Include playlist logins and add-on links', 'With these, a new computer is ready to go after restoring. Anyone who gets the file could use them, so keep it private.'),
         h('div.set', null, label('Save a backup', 'One file with your Library, history, likes and settings.'), h('button.btn.primary', { onclick: async () => { if (await call('backup:save')) toast('Backup saved'); } }, 'Save')),
         h('div.set', null, h('div', null, h('b', null, 'Automatic backup'), h('small', null, s.backupDir || 'Saves a copy each day you use Homestand and keeps the last 14. Choose a OneDrive folder or another drive, so it survives if this PC doesn’t.'), ran),
@@ -191,12 +204,17 @@ const makeSettings = (x) => {
     ];
   }
   function about() {
-    return [card('', h('div.set', null, label(`Homestand ${S().version || ''}`, 'A player for your own playlist and add-ons. It comes with no channels, movies or shows.'), window.Update && window.Update.row())),
+    // What went wrong and put itself right, for finding out why. Only there when something has.
+    const hiccups = h('small');
+    const past = TV && h('div.set', { hidden: true }, h('div', null, h('b', null, 'Recent hiccups'), hiccups));
+    if (TV) api.call('tv:trouble').then((l) => { past.hidden = !l.length; hiccups.replaceChildren(...l.slice(-6).reverse().map((t) => h('div', null, `${day(+t.split(' ')[0])}: ${t.slice(t.indexOf(' ') + 1)}`))); }).catch(() => {});
+    return [card('', h('div.set', null, label(`Homestand ${S().version || ''}`, 'A player for your own playlist and add-ons. It comes with no channels, movies or shows.'), window.Update && window.Update.row()),
+      window.Update && (TV || S().updates) && toggle('updates', 'Offer new versions', 'Looks for a new version now and then, and asks before anything is downloaded. When this is off, it only looks when you press Check for updates.'), past),
       card('Privacy', h('div.set', null, label('What stays here', `Your playlist, add-on links, Library and watch history are kept on this ${TV ? 'device' : 'PC'}.${TV ? '' : ' Logins and links are encrypted.'} There are no ads, accounts or tracking.`)),
         h('div.set', null, label('What goes out', `Homestand contacts your TV provider, ESPN for scores, the add-ons you install, and public movie databases for artwork.${TV || S().updates ? ' It asks GitHub whether there’s a newer version.' : ''}`)))];
   }
   const SECTIONS = [
-    ['Preferences', [['look', 'grid', 'Interface', look], ['content', 'movies', 'Movies and add-ons', content], ['player', 'play', 'Player', player], ['backup', 'lib', 'Profile and backup', backup]]],
+    ['Preferences', [['look', 'grid', 'Interface', look], ['content', 'movies', 'Movies and add-ons', content], ['player', 'play', 'Player', player], ['backup', 'lib', 'Profiles and backup', backup]]],
     ['Live TV', [['lists', 'live', 'Playlists and channels', lists], ['leagues', 'sports', 'Sports', leagues]]],
     ['Help', [...(TV ? [] : [['keys', 'keys', 'Shortcuts', keys]]), ['about', 'info', 'About', about]]]
   ];

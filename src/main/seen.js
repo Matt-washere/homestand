@@ -36,7 +36,7 @@ const newest = (id) => { let ts = 0; for (const p of Object.values(store.getStat
 // Puts a finished title under Watched. True when that took its star off.
 function mark(id, kind, ts) {
   const st = store.getState();
-  if (st.kept[id] && ts <= st.kept[id]) return false; // starred, or marked unwatched, since it was last watched
+  if (st.kept[id] && ts <= st.kept[id]) return false; // marked unwatched since
   if (!(st.seen[id] >= ts)) { st.seen[id] = ts; store.saveState(); }
   const i = st.fav[kind].indexOf(id);
   if (i < 0 || store.load().moveSeen === false) return false;
@@ -44,15 +44,17 @@ function mark(id, kind, ts) {
   store.saveState();
   return true;
 }
+// Finished titles are in the Library already, under Watched. That's where adding one leaves it.
+const over = (id) => !!store.getState().seen[id] && store.load().moveSeen !== false;
 // Marked unwatched by hand.
 function forget(id) { const st = store.getState(); delete st.seen[id]; delete st.looked[id]; st.kept[id] = Date.now(); store.saveState(); }
 
 // episodes(id) -> { eps, ended, status }
 async function check(id, episodes, ts = newest(id)) {
   if (!ts) return false;
-  const l = await episodes(id).catch(() => null);
-  if (!l || !l.eps || !l.eps.length) return false;
   const st = store.getState();
+  const l = await episodes(id).catch(() => null);
+  if (!l || !l.eps || !l.eps.length || store.getState() !== st) return false; // or someone else is watching by now
   const done = (e) => !!(st.progress[e] && st.progress[e].done);
   const more = st.seen[id] ? since(l, done, ts) : [];
   if (more.length) { comeback(id, l, more); return 'back'; }
@@ -75,6 +77,8 @@ function comeback(id, l, more) {
 
 function movies() {
   let n = 0;
+  const { fav } = store.getState();
+  for (const k of ['movie', 'series']) { const l = fav[k].filter((id) => !over(id)); if (l.length < fav[k].length) { n += fav[k].length - l.length; fav[k] = l; store.saveState(); } }
   for (const p of Object.values(store.getState().progress)) if (p.done && p.ref.kind === 'movie' && mark(p.ref.id, 'movie', p.ts)) n++;
   return n;
 }
@@ -102,7 +106,7 @@ async function run(episodes, own, again) {
   }).sort((a, b) => starred.has(b[0]) - starred.has(a[0]) || (st.looked[a[0]] || { at: 0 }).at - (st.looked[b[0]] || { at: 0 }).at || b[1] - a[1]);
   const theirs = due.filter(([id]) => own(id)).slice(0, 20);
   const list = [...due.filter(([id]) => !own(id)).slice(0, 200), ...theirs];
-  for (let i = 0; i < list.length; i += 4) {
+  for (let i = 0; i < list.length && store.getState() === st; i += 4) {
     const some = list.slice(i, i + 4);
     (await Promise.all(some.map(([id, ts]) => check(id, episodes, ts)))).forEach((r, j) => { if (r === 'back') back.push(some[j][0]); else if (r) n++; });
   }
@@ -117,4 +121,4 @@ function unwatched(eps) {
   return n;
 }
 const caughtUp = (id) => !!(store.getState().looked[id] || {}).up;
-module.exports = { SOON, finished, since, mark, forget, check, movies, sweep, unwatched, caughtUp };
+module.exports = { over, SOON, finished, since, mark, forget, check, movies, sweep, unwatched, caughtUp };

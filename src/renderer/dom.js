@@ -70,6 +70,7 @@ const ICONS = {
   left: 'M15 5l-7 7 7 7',
   right: 'M9 5l7 7-7 7',
   up: 'M5 15l7-7 7 7',
+  again: 'M20 12a8 8 0 1 1-2.4-5.7L20 8.5M20 4v4.5h-4.5',
   down: 'M5 9l7 7 7-7',
   minus: 'M5 12h14',
   plus: 'M5 12h14M12 5v14',
@@ -135,7 +136,7 @@ class VirtualGrid {
     this.measure();
     this.load(0);
   }
-  destroy() { this.gen++; this.ro.disconnect(); this.host.removeEventListener('scroll', this.onScroll); }
+  destroy() { this.gen++; this.dead = true; clearTimeout(this.againT); this.ro.disconnect(); this.host.removeEventListener('scroll', this.onScroll); }
   measure() {
     const w = this.inner.clientWidth;
     this.cols = this.single ? 1 : Math.max(1, Math.floor((w + this.gap) / (this.minW + this.gap)));
@@ -153,8 +154,9 @@ class VirtualGrid {
     const gen = this.gen;
     let r;
     try { r = await this.fetch(p * this.PAGE, this.PAGE); }
-    catch (e) { if (gen === this.gen) { this.pages.delete(p); toast(e.message); } return; }
+    catch (e) { if (gen === this.gen) { this.pages.delete(p); if (!this.missed) toast(e.message); this.again(); } return; }
     if (gen !== this.gen) return;
+    this.missed = 0;
     this.pages.set(p, r.items);
     if (this.total == null) this.inner.replaceChildren();
     if (this.total !== r.total) { this.total = r.total; this.measure(); }
@@ -165,13 +167,25 @@ class VirtualGrid {
     }
     this.draw();
   }
+  // A part that didn't come is asked for again, a little later each time. Otherwise the list would stay empty for good.
+  again() {
+    this.missed = (this.missed || 0) + 1;
+    clearTimeout(this.againT);
+    this.againT = setTimeout(() => { if (this.dead) return; if (this.total == null) this.load(0); else this.draw(); }, Math.min(10e3, 500 * 2 ** this.missed));
+  }
   // Re-query in place (guide moved on, favorites changed) without losing the scroll position.
   async refresh() {
     const gen = ++this.gen;
     const row = Math.max(0, Math.floor(this.down() / (this.ch + this.gap)));
     const first = Math.floor(row * this.cols / this.PAGE);
     const r = await this.fetch(first * this.PAGE, this.PAGE).catch(() => null);
-    if (!r || gen !== this.gen) return;
+    if (this.dead) return;
+    if (!r) { // what was being fetched before this was dropped, so ask for it again
+      if (gen === this.gen) { for (const [p, l] of this.pages) if (!l) this.pages.delete(p); this.again(); }
+      return;
+    }
+    if (gen !== this.gen && this.total != null) return; // a newer one is coming; with nothing on screen yet, this will do
+    this.missed = 0;
     this.pages = new Map([[first, r.items]]);
     if (this.total == null) this.inner.replaceChildren();
     this.total = r.total;

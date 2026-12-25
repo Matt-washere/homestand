@@ -22,15 +22,18 @@ function redact(s) {
 // A download may take as long as it likes while data keeps coming, but one that goes quiet is given up on.
 // Otherwise a connection lost while a TV slept would be waited for forever, and nothing would be refreshed again.
 let QUIET = 45000;
+let LONGEST = 20 * 60e3; // nor does one that only trickles go on for ever
 function lively(res, url, ctl) {
   if (!res.body) return res;
   const rd = res.body.getReader();
+  const until = Date.now() + LONGEST;
   const body = new ReadableStream({
     async pull(c) {
       let timer;
       const quiet = new Promise((_, bad) => { timer = setTimeout(() => bad(new Error(`${redact(url)} stopped sending partway through`)), QUIET); });
       try {
         const { done, value } = await Promise.race([rd.read(), quiet]);
+        if (!done && Date.now() > until) throw new Error(`${redact(url)} was taking too long`);
         if (done) c.close(); else c.enqueue(value);
       } catch (e) { ctl.abort(); c.error(e); } finally { clearTimeout(timer); }
     },

@@ -276,7 +276,8 @@ let serial = 0;
 
 async function streamers(ref) {
   const { type, id } = split(ref.id);
-  const out = addons.able('stream', type, id).map((a) => ({ id: a.id, name: a.manifest.name }));
+  const own = (a) => !a.server; // their own server's copy comes first
+  const out = addons.able('stream', type, id).sort((a, b) => own(a) - own(b)).map((a) => ({ id: a.id, name: a.manifest.name }));
   if ((await builtIn(ref)).length) out.unshift({ id: '', name: 'Included with this title' });
   return out;
 }
@@ -369,9 +370,9 @@ async function choose(ref, kept) {
 }
 
 // Follow redirects once and play the final address; otherwise every seek would repeat the whole lookup.
-async function follow(url, headers) {
+async function follow(url, headers, wait = 60000) {
   const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 60000);
+  const timer = setTimeout(() => ctl.abort(), wait);
   try {
     // Node's own fetch here: the window's version doesn't say where a redirect ended up.
     const res = await fetch(url, { headers: { ...headers, Range: 'bytes=0-0' }, signal: ctl.signal });
@@ -390,24 +391,42 @@ function cleanHeaders(h) {
 }
 
 // kept: the source to find again, in place of the one last used for this title.
-async function resolve(ref, kept) {
+// used: gets the number of the source that was tried, even when it fails. wait: how long it has to answer.
+async function resolve(ref, kept, { used = {}, wait } = {}) {
   let n = ref.pick;
   if (!n) { const hit = await choose(ref, kept); n = hit && hit.n; }
   const f = n && found.get(n);
   if (!f || f.ref.id !== ref.id) throw new Error('PICK_SOURCE');
+  used.n = n;
   if (!isWeb(f.s.url)) throw new Error("Homestand can't play this kind of source.");
   const hints = f.s.behaviorHints || {};
   const asked = cleanHeaders(hints.proxyHeaders && hints.proxyHeaders.request);
   const uaKey = Object.keys(asked).find((k) => /^user-agent$/i.test(k));
   const userAgent = uaKey ? asked[uaKey] : DEFAULT_UA;
   if (uaKey) delete asked[uaKey];
-  const end = await follow(f.s.url, { 'User-Agent': userAgent, ...asked });
+  const end = await follow(f.s.url, { 'User-Agent': userAgent, ...asked }, wait);
   return {
     url: end.url, userAgent, headers: asked, addon: true,
     video: { hash: str(hints.videoHash, 40), size: +hints.videoSize || end.size, file: str(hints.filename, 300), subs: list(f.s.subtitles) },
     // Remembered without the link: that can hold an account key, and expires anyway.
     pick: { addon: f.addon, video: ref.id, file: nameOf(f.s), group: groupOf(f.s) }
   };
+}
+// Another source after the ones that wouldn't open (tried: their numbers): from the same add-on, or else the others.
+// { n, tier, bytes }, or null when there's nothing left to try.
+async function another(ref, tried) {
+  const was = tried.map((n) => found.get(n)).filter(Boolean);
+  if (!was.length) return null;
+  const rank = require('./rank');
+  const names = new Set(was.map(({ s }) => str(s.behaviorHints && s.behaviorHints.filename, 300) || str(s.description || s.title, 1500) || str(s.name, 300)));
+  const { type, id } = split(ref.id);
+  const ids = [...new Set([was[was.length - 1].addon, ...addons.able('stream', type, id).map((a) => a.id)])];
+  for (const addon of ids) {
+    const all = await Promise.race([offers({ addon, ref }).catch(() => []), new Promise((ok) => setTimeout(ok, 12000, []))]);
+    const x = rank.after(all, names, hoursOf(ref));
+    if (x) { const { tier, bytes } = rank.facts(x, hoursOf(ref)); return { n: x.n, tier, bytes }; }
+  }
+  return null;
 }
 const setPick = (ref, pick) => { store.getState().picks[ref.show || ref.id] = { ...pick, at: Date.now() }; store.saveState(); chosen(); };
 let chosen = () => {};
@@ -466,7 +485,7 @@ async function loadSubs(n) {
   if (!s) throw new Error('Those subtitles are no longer listed.');
   let cues = [];
   try {
-    const r = await addons.net(s.url, { signal: AbortSignal.timeout(20000) });
+    const r = await addons.net(s.url, { headers: s.from === 'Included' ? cleanHeaders(s.headers) : {}, signal: AbortSignal.timeout(20000) });
     if (!r.ok) throw new Error(String(r.status));
     const b = Buffer.from(await r.arrayBuffer());
     let text;
@@ -502,4 +521,4 @@ function tidy() {
   for (const id of Object.keys(st.picks)) if (!keep.has(id)) delete st.picks[id];
 }
 
-module.exports = { offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, show, episodes, listed, listedSoon, onNews, onPick, quietly, savedLists: noted, countEpisodes, counts, streamers, streams, offers, ranked, lighter, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailersFor };
+module.exports = { another, offeredNow, uid, meta, card, mine, split, get, remember, byIds, catalogs, browse, search, details, show, episodes, listed, listedSoon, onNews, onPick, quietly, savedLists: noted, countEpisodes, counts, streamers, streams, offers, ranked, lighter, match, resolve, setPick, webLink, findSubs, loadSubs, parseSubs, fingerprint, episodesOf, tidy, found, isAnime, because, trailersFor };

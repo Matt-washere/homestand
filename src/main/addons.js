@@ -4,6 +4,7 @@
 // never reach the window, and never appear in error messages.
 const crypto = require('crypto');
 const store = require('./store');
+const servers = require('./servers');
 
 // Information and subtitles only; neither one offers video.
 const STARTERS = ['https://v3-cinemeta.strem.io/manifest.json', 'https://opensubtitles-v3.strem.io/manifest.json'];
@@ -53,12 +54,14 @@ function checkManifest(m) {
   return { id, version, name: str(name, 80), description: str(description, 400), logo, resources, types: list(types), idPrefixes, catalogs: list(catalogs), behaviorHints };
 }
 
-const all = () => store.load().addons;
+// The ones added by link, then the viewer's own servers, which answer in the same way.
+const added = () => store.load().addons;
+const all = () => [...added(), ...servers.asAddons()];
 
 async function install(text) {
   const url = manifestUrl(text);
   const manifest = checkManifest(await getJson(url, new URL(url).hostname, 20000));
-  const addons = [...all()];
+  const addons = [...added()];
   const i = addons.findIndex((a) => a.url === url);
   if (i >= 0) addons[i] = { ...addons[i], manifest };
   else addons.push({ id: crypto.randomBytes(4).toString('hex'), url, manifest });
@@ -69,17 +72,17 @@ async function install(text) {
 // An add-on whose manifest is already in hand, from an imported account.
 function adopt(link, manifest) {
   const url = manifestUrl(link);
-  if (all().some((a) => a.url === url)) return;
-  store.save({ addons: [...all(), { id: crypto.randomBytes(4).toString('hex'), url, manifest: checkManifest(manifest) }] });
+  if (added().some((a) => a.url === url)) return;
+  store.save({ addons: [...added(), { id: crypto.randomBytes(4).toString('hex'), url, manifest: checkManifest(manifest) }] });
   cache.clear();
 }
 async function installStarters() {
-  if (all().length) return;
+  if (added().length) return;
   for (const u of STARTERS) await install(u);
 }
-function remove(id) { store.save({ addons: all().filter((a) => a.id !== id) }); cache.clear(); }
+function remove(id) { store.save({ addons: added().filter((a) => a.id !== id) }); cache.clear(); }
 function move(id, by) {
-  const a = [...all()];
+  const a = [...added()];
   const i = a.findIndex((x) => x.id === id);
   const to = i + by;
   if (i < 0 || to < 0 || to >= a.length) return;
@@ -103,6 +106,7 @@ const able = (resource, type, id) => all().filter((a) => handles(a.manifest, res
 const KEEP = { catalog: 30 * 60e3, meta: 60 * 60e3, subtitles: 60 * 60e3 };
 const cache = new Map();
 function ask(addon, resource, type, id, extra, timeout = 20000) {
+  if (addon.server) return servers.answer(addon.id, resource, type, id, extra);
   const url = resourceUrl(addon.url, resource, type, id, extra);
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < KEEP[resource]) return hit.p;
