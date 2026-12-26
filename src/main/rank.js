@@ -1,6 +1,6 @@
 'use strict';
-// Puts an add-on's sources in the order most people would pick them. best(): the sharpest picture there is, in the smaller
-// files many others use, then one a step less sharp, then all the rest. easy(): picture, people and size weighed against
+// Puts an add-on's sources in the order most people would pick them. best(): the best picture, from files neither
+// squeezed nor huge, in the add-on's own order where they're alike. easy(): picture, people and size weighed against
 // each other, so a big 4K copy comes after a sensible 1080p one. (No \p{…} here: the TV's Node can't load a file with one in it.)
 const { sizeIn } = require('./ahead');
 
@@ -57,24 +57,29 @@ function facts({ how, name = '', text = '', file = '', size = 0 }, hours = 1) {
   const fit = (gb ? -0.6 * Math.max(0, Math.log2(gb / floor)) - 1.2 * Math.max(0, Math.log2(floor / gb)) : -1.5) + (u > 0 ? 0.5 * Math.log10(1 + u) : 0);
   return { tier, bytes, u, poor, fit };
 }
-// Three of the sharpest, then one from the next step down; the rest go by sharpness, then smaller, then more people.
-function best(list, hours) {
-  const all = list.map((x, i) => ({ x, i, n: score(x, hours), ...facts(x, hours) }));
-  const good = all.filter((a) => !a.poor);
+// GB an hour between which a copy that sharp looks as it should: less has been squeezed, more is weight nobody sees. TVs get lighter ones.
+const IDEAL = TV ? { 4: [4, 14], 3: [3, 9], 2: [1.8, 7], 1: [0.8, 3], 0: [0.3, 1.5] } : { 4: [7.5, 30], 3: [4, 16], 2: [3, 13], 1: [1.2, 5], 0: [0.4, 2] };
+// How good it should look: its sharpness, less for being squeezed (a 4K one at half the least it needs falls behind a good 1080p) or huge.
+function looks({ tier, bytes }, hours) {
+  const gb = bytes / 1e9 / hours;
+  if (!gb) return tier - 1;
+  const [least, most] = IDEAL[Math.floor(tier)];
+  return tier - 2.2 * Math.max(0, Math.log2(least / gb)) - Math.max(0, Math.log2(gb / most));
+}
+// The best looking first, and between ones that should look alike, the add-on's own order. Three of those, then a good one
+// that's a step less sharp in case they're too much for the connection, then the rest.
+function best(list, hours = 1) {
+  const all = list.map((x, i) => { const f = facts(x, hours); return { x, i, n: score(x, hours), ...f, look: Math.round(looks(f, hours) * 2) / 2 }; });
+  const good = all.filter((a) => !a.poor).sort((p, q) => q.look - p.look || p.i - q.i);
   const lead = [];
-  const take = (tier, most) => {
-    let n = 0;
-    for (const a of good.filter((b) => b.tier === tier).sort((p, q) => q.fit - p.fit || p.i - q.i)) {
-      if (n >= most) break;
-      if (a.bytes && lead.some((b) => b.tier === tier && Math.abs(b.bytes - a.bytes) < a.bytes * 0.01)) continue; // the same file, found again elsewhere
-      lead.push(a);
-      n++;
-    }
-  };
-  const tiers = [...new Set(good.map((a) => a.tier))].sort((a, b) => b - a);
-  if (tiers.length) take(tiers[0], 3);
-  if (tiers.length > 1) take(tiers[1], 1);
-  const rest = all.filter((a) => !lead.includes(a)).sort((a, b) => a.poor - b.poor || (a.poor ? b.n - a.n : b.tier - a.tier || (a.bytes || 1e15) - (b.bytes || 1e15) || b.u - a.u) || a.i - b.i);
+  for (const a of good) {
+    if (lead.length >= 3) break;
+    if (a.bytes && lead.some((b) => b.tier === a.tier && Math.abs(b.bytes - a.bytes) < a.bytes * 0.01)) continue; // the same file, found again elsewhere
+    lead.push(a);
+  }
+  const down = lead.length && good.find((a) => a.tier < Math.min(...lead.map((b) => b.tier)));
+  if (down) lead.push(down);
+  const rest = [...good.filter((a) => !lead.includes(a)), ...all.filter((a) => a.poor).sort((a, b) => b.n - a.n || a.i - b.i)];
   return [...lead, ...rest].map(({ x }) => x);
 }
 // A lighter copy to go on with when the one playing stutters: as sharp in a clearly smaller file, or else a step less sharp.

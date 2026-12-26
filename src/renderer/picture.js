@@ -65,13 +65,14 @@ class BarFinder {
   constructor() { this.canvas = document.createElement('canvas'); this.reset(); }
   reset() { this.seen = 0; this.min = null; }
   // The part in use as { l, t, w, h } from 0 to 1, or null for all of it.
-  look(video) {
+  // pic: a picture of the video, when it isn't in the page itself.
+  look(video, pic = video) {
     const w = 320;
     const h = Math.round(w * video.videoHeight / video.videoWidth);
     if (!(h > 20) || video.readyState < 2) return this.part();
     Object.assign(this.canvas, { width: w, height: h });
     const g = this.canvas.getContext('2d', { willReadFrequently: true });
-    g.drawImage(video, 0, 0, w, h);
+    g.drawImage(pic, 0, 0, w, h);
     const e = blackEdges(g.getImageData(0, 0, w, h).data, w, h);
     if (!e) return this.part();
     this.size = { w, h };

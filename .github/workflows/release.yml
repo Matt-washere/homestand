@@ -1,4 +1,4 @@
-# Push a tag like v1.0.0 to build the installer and publish it as a release.
+# Push a tag like v1.0.0 to build the installer into a draft release. Nobody is offered it until the draft is published.
 name: Release
 on:
   push:
@@ -9,6 +9,8 @@ jobs:
   windows:
     runs-on: windows-latest
     env:
+      MPV_URL: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261210/mpv-x86_64-20261210-git-afd386480c.7z
+      MPV_SHA256: f91b579ecbbf620c7dcd4de100e5a79589fb5ea224e9d2e95c78c792d5eea63a
       FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/8.1.1/ffmpeg-8.1.1-full_build-shared.7z
       FFMPEG_SHA256: 7a6c3e86f54b0dd3bceff31f81bf3b70397171fcf35d1a13b9ed9cbf1040fc18
     steps:
@@ -30,10 +32,16 @@ jobs:
           Copy-Item "$src/LICENSE*" vendor/ffmpeg
           & vendor/ffmpeg/ffmpeg.exe -hide_banner -version
           if ($LASTEXITCODE -ne 0) { throw 'FFmpeg does not run' }
+          Invoke-WebRequest $env:MPV_URL -OutFile mpv.7z
+          if ((Get-FileHash mpv.7z -Algorithm SHA256).Hash -ne $env:MPV_SHA256) { throw 'mpv download does not match its checksum' }
+          7z x mpv.7z -ompvtmp | Out-Null
+          New-Item -ItemType Directory -Force vendor/mpv | Out-Null
+          Copy-Item mpvtmp/mpv.exe vendor/mpv
+          Copy-Item vendor/ffmpeg/LICENSE vendor/mpv/LICENSE
       - run: npm test
       - run: npm run test:live
       - run: npm run dist
-      - name: Publish
+      - name: Draft the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,4 +51,4 @@ jobs:
           $sha = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
           $new = (Get-Content whats-new.txt | Where-Object { $_.Trim() } | ForEach-Object { "- $_" }) -join "`n"
           $notes = "$new`n`nDownload **Homestand-Setup** below and run it. Windows may warn that the app isn't signed: click **More info**, then **Run anyway**.`n`nHomestand doesn't include any media. You bring your own playlist.`n`nSHA-256: ``$sha``"
-          gh release create $tag $exe --title "Homestand $($tag.TrimStart('v'))" --notes $notes
+          gh release create $tag $exe --draft --title "Homestand $($tag.TrimStart('v'))" --notes $notes

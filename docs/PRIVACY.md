@@ -17,7 +17,7 @@ Your playlist and watch history stay on your PC in `%APPDATA%\Homestand`, or on 
 - **Wikidata,** only when you press an actor's or director's name, for their other movies and shows. It's sent that person's IMDb number.
 - **Trakt,** only if you connect your own Trakt app. It's sent what you watch from add-ons, and how far you got. With **Same source on every device** turned on, it also keeps the file names of the sources you last played, and the watch orders you follow, on a private list.
 - **Your Jellyfin or Plex server,** only if you connect one. For Plex, also plex.tv, to sign in and find where your server is.
-- **YouTube,** when you press Trailer, or while you browse if you turn on **Play trailers while browsing**. Trailers play in YouTube's own embedded player. For anime it's also asked for the trailers' titles, to find a dubbed one; you can turn that off in Settings.
+- **YouTube,** when you press Trailer, or while you browse if you turn on trailers while browsing. Trailers play in YouTube's own embedded player. For anime it's also asked for the trailers' titles, to find a dubbed one; you can turn that off in Settings.
 - **IntroDB,** for where an episode's intro, recap and credits are. It's sent the show's IMDb number, season and episode. You can turn this off in Settings.
 - **AniSkip,** for the same in anime. It's sent the show's MyAnimeList number, the episode and its length. The same setting turns it off.
 - **Tenrai,** for which anime episodes are filler, from MyAnimeList's data. It's sent the show's MyAnimeList number. You can turn this off in Settings.

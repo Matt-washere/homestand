@@ -1,7 +1,7 @@
 {
   "name": "homestand",
   "productName": "Homestand",
-  "version": "1.14.3",
+  "version": "1.15.4",
   "description": "A Windows player for your own IPTV playlist: live TV, guide, sports, movies and shows in one app. No media included.",
   "main": "src/main/main.js",
   "private": true,
@@ -29,6 +29,10 @@
       {
         "from": "vendor/ffmpeg",
         "to": "ffmpeg"
+      },
+      {
+        "from": "vendor/mpv",
+        "to": "mpv"
       }
     ],
     "win": {

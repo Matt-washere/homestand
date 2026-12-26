@@ -35,8 +35,10 @@ const DEFAULTS = {
   backupDir: '',         // folder for automatic daily backups; empty is off
   backupLinks: true,     // put playlist logins and add-on links in backups
   guideBackup: true,     // fill holes in the provider's TV guide from a free US one
+  skips: true,           // the Skip intro, recap and ending buttons
   skipLookup: true,      // ask IntroDB where an episode's intro and recap are
   fillers: true,         // anime: say which episodes are filler or a recap (anime.js)
+  mpv: true,             // PC: movies and shows are played by mpv (film.js), not by the page
   night: false,          // night sound: quiet parts louder, loud parts quieter
   updates: true,         // look for new versions by itself, and offer them
   liveRewind: true,      // PC: keep the last half hour of a live channel on disk, to pause and rewind it (rewind.js)

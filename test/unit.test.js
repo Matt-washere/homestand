@@ -197,6 +197,16 @@ test('the Sports page lists only channels for the sports chosen', () => {
     for (const k of Object.values(sports.NETWORKS).flatMap((v) => v.split(' '))) assert.ok(sports.LEAGUES[k] || sports.EXTRAS[k], k);
   } finally { [catalog.live, catalog.card] = was; }
 });
+test('a 4K HDR film is converted at the size of the screen it starts on, and keeps that size', (t) => {
+  const s = { url: 'http://h/1.mkv', userAgent: 'x', info: { subs: [], audio: [{ index: 1, ch: 6 }], video: { codec: 'hevc', pix: 'yuv420p10le', w: 3840, h: 1600, index: 0, hdr: true } } };
+  const vf = (x, o) => media.buildArgs(x, { start: 0, audio: -1, sub: -1, quality: -1, sdr: true, fit: true, ...o }).args.join(' ');
+  if (!/libplacebo/.test(vf({ ...s }))) return t.skip('no Vulkan here');
+  media.setAcross(() => 2560);
+  try {
+    const one = { ...s }; assert.match(vf(one), /w=2560:h=1066:/); media.setAcross(() => 3840); assert.match(vf(one), /w=2560:/); assert.doesNotMatch(vf({ ...s }), /w=/);
+    media.setAcross(() => 2560); assert.doesNotMatch(vf({ ...s }, { fit: false }), /w=2560/); assert.doesNotMatch(vf({ ...s }, { sdr: false }), /w=2560/);
+  } finally { media.setAcross(() => 0); }
+});
 test('Multiview tiles: big pictures and interlaced ones are made smaller, sound is stereo, menus pick a picture no bigger than 1080p', () => {
   const base = { live: true, url: 'http://h/1.ts', userAgent: 'x', info: { hls: false, subs: [], audio: [{ index: 1, ch: 6 }] } };
   const o = { start: 0, audio: -1, sub: -1, quality: -1 };
@@ -621,12 +631,18 @@ test('a source chosen on another device is found again, even from an add-on set 
     st.picks[id] = { addon: 'gone', video: id, file: 'nowhere.mkv', group: 'x' }; await assert.rejects(vod.resolve({ kind: 'movie', id }), /PICK_SOURCE/);
   } finally { [addons.able, addons.all, addons.ask] = real; delete st.picks[id]; srv.close(); }
 });
-test('sources: the sharpest first in small, popular files, then a step down, then the rest', () => {
+test('sources: best picture skips squeezed and huge files, and keeps the add-on’s order between good ones', () => {
+  const rank = require('../src/main/rank'); const s = (name, gb) => ({ how: 'play', name, text: '', size: gb * 1e9 });
+  const l = [s('4k 100', 100), s('4k 4', 4), s('4k 45', 45), s('4k 18', 18), s('4k 30', 30), s('1080p 3', 3), s('1080p 12', 12)];
+  assert.deepEqual(rank.best(l, 2).map((x) => x.name), ['4k 45', '4k 18', '4k 30', '1080p 12', '4k 100', '4k 4', '1080p 3']);
+  assert.equal(rank.best([s('4k 4', 4), s('1080p 12', 12)], 2)[0].name, '1080p 12', 'a good 1080p looks better than a squeezed 4K');
+});
+test('sources: poor ones last, and a lighter copy when one stutters', () => {
   const rank = require('../src/main/rank'); const s = (name, text, o = {}) => ({ how: 'play', name, text, ...o }); const l = [
     s('1080p a', '👤 900 💾 2 GB'), s('4k huge', '👤 500 💾 60 GB'), s('4k mid', '👤 40 💾 9 GB'), s('4k good', '👤 700 💾 6 GB'), s('4k good again', '👤 1 💾 6 GB'), s('4k small', '👤 50 💾 5 GB'), s('4k tiny', '👤 9 💾 0.6 GB'), s('720p', '💾 1 GB'),
     s('4k polish', 'Lektor Polish 💾 6 GB'), s('4k cam', 'HDCAM 💾 6 GB'), s('4k trailer', '💾 3 GB ⏱️ 3m:14s'), s('4k p2p', '👤 9999 💾 6 GB', { how: '' })];
   const names = rank.best(l, 2).map((x) => x.name);
-  assert.deepEqual(names.slice(0, 7), ['4k good', '4k small', '4k mid', '1080p a', '4k good again', '4k huge', '720p']); assert.equal(names.at(-1), '4k p2p'); assert.equal(names.length, l.length);
+  assert.equal(names[0], '4k huge'); assert.ok(names.indexOf('4k good') < names.indexOf('4k polish')); assert.equal(names.at(-1), '4k p2p'); assert.equal(names.length, l.length);
   assert.equal(rank.best([s('4k', 'ʟᴀɴɢ • Multi 🇬🇧 / 🇫🇷 5 GB'), s('1080p', '2 GB')], 2)[0].name, '4k'); assert.deepEqual(rank.best([], 2), []);
   const by = (n) => l.find((x) => x.name === n); assert.equal(rank.lighter(l, by('4k huge'), 2).x.name, '4k good', 'as sharp, but smaller');
   assert.equal(rank.lighter(l, by('4k good'), 2).x.name, '1080p a', 'nothing much smaller in 4K'); assert.equal(rank.lighter(l, by('4k huge'), 2, 0, true).x.name, '1080p a', 'a step down the second time'); assert.equal(rank.lighter([by('720p')], by('720p'), 2), null);

@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, powerSaveBlocker, screen, shell, clipboard } = require('electron');
+const { app, BrowserWindow, BaseWindow, WebContentsView, ipcMain, dialog, powerSaveBlocker, screen, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 process.env.HOMESTAND_SLIM ??= '1'; // while add-ons provide the movies and shows, the playlist's own aren't read (catalog.js)
@@ -45,11 +45,12 @@ const ahead = require('./ahead');
 const rewind = require('./rewind');
 const downloads = require('./downloads');
 const cast = require('./cast');
+const film = process.platform === 'win32' ? require('./film') : null; // the TV app runs this file too, and has a player of its own
 
 let win = null;
 let quitting = false;
 let blocker = null;
-const send = (ch, d) => { if (win && !win.isDestroyed()) win.webContents.send(ch, d); };
+const send = (ch, d) => { if (win && !win.isDestroyed() && win.webContents && !win.webContents.isDestroyed?.()) win.webContents.send(ch, d); };
 
 function publicSettings() {
   const s = store.load();
@@ -240,7 +241,7 @@ const shiftKey = () => { const p = (playing.target && playing.target.pick) || {}
 function listenAhead(duration) {
   const { ref, target, sid } = playing;
   const s = store.load();
-  if (s.light || s.introListen === false || s.introAhead === false || ref.kind !== 'episode' || !ref.show || !target.addon || target.local || !(duration > 300)) return false;
+  if (s.light || s.skips === false || s.introListen === false || s.introAhead === false || ref.kind !== 'episode' || !ref.show || !target.addon || target.local || !(duration > 300)) return false;
   if (!media.ffmpegPath() && !media.listen) return false;
   const key = heardKey();
   if (heard.theme(key) || heard.others(key, ref.id).length > 1) return false;
@@ -264,6 +265,25 @@ function subtitleId(ref) {
   return ref.s > 0 && ref.e > 0 ? { type: 'series', id: `${it.imdb}:${ref.s}:${ref.e}` } : null;
 }
 
+// mpv keeps an episode's sound to itself, so the start of it is read a second time to recognise the intro (heard.js).
+// Only from add-ons and files on this PC: a TV provider would count it as another stream.
+let ear = null;
+let earT;
+function stopEar() { clearTimeout(earT); if (ear) ear.kill('SIGKILL'); ear = null; }
+function listenAlong(sid, from) {
+  stopEar();
+  if (!playing || playing.sid !== sid) return;
+  const to = heard.tap(sid, from);
+  if (!to) return;
+  const { target } = playing;
+  const p = ear = require('child_process').spawn(media.ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin', ...media.inputArgs({ ...target, info: { hls: false } }, false), '-readrate', '3', '-ss', String(from), '-i', target.url,
+    '-map', '0:a:0', '-vn', '-sn', '-dn', '-t', String(to.seconds), '-ac', '1', '-ar', String(heard.RATE), '-f', 's16le', 'pipe:1'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  p.stdout.on('data', (d) => to.write(d));
+  p.stdout.on('end', () => to.end());
+  p.on('error', () => {});
+  p.on('exit', () => { if (ear === p) ear = null; });
+}
+
 const KEPT_SUBS = 1e6; // numbers from here up are subtitles saved with a download
 const nowPlaying = (sid) => { if (!playing || playing.sid !== sid) throw new Error('Wait until the video has opened.'); return playing; };
 const downloadDir = () => store.load().downloadDir || path.join(process.env.HOMESTAND_DATA ? app.getPath('userData') : app.getPath('videos'), 'Homestand');
@@ -281,7 +301,7 @@ async function openOne(ref, my, o) {
   heard.stop();
   ahead.stop();
   // Listening for the intro: episodes only. On a PC ffmpeg does the listening, on a TV Android's player does.
-  if (ref.kind === 'episode' && store.load().introListen !== false && (media.ffmpegPath() || media.listen)) {
+  if (ref.kind === 'episode' && store.load().skips !== false && store.load().introListen !== false && (media.ffmpegPath() || media.listen)) {
     const sid = r.sid;
     heard.start({ sid, key: heardKey(), id: ref.id, ffmpeg: media.ffmpegPath(), tell: (intro) => send('heard', { sid, intro }) });
   }
@@ -290,6 +310,7 @@ async function openOne(ref, my, o) {
     r.notice = r.duration > 0 && r.duration < 150 && !(ref.runtime > 0 && ref.runtime < 5);
     if (!r.notice) { vod.remember(ref.show || ref.id); vod.setPick(ref, target.pick); }
   }
+  r.film = !!(film && ref.kind !== 'live' && store.load().mpv !== false && r.video && film.exe());
   // For deciding on subtitles when the file doesn't say what language it's in.
   r.anime = !!(ref.kind !== 'live' && (title(ref.show || ref.id) || {}).anime);
   r.dub = /\bdub(bed)?\b/i.test((target.video && target.video.file) || '');
@@ -420,6 +441,20 @@ const handlers = {
 
   subtitle: (q) => media.subtitle(q),
   peekAt: (q) => (media.peek ? media.peek(q) : null),
+  // ---- movies and shows on a PC, played by mpv (film.js) ----
+  'film:open': async ({ sid, ...o }) => {
+    const { target, ref } = nowPlaying(sid);
+    const web = /^https?:/i.test(target.url);
+    const n = await film.open({ ...o, url: target.url, userAgent: target.userAgent, headers: target.headers, web, hdr: store.load().hdr && hdrInUse(), room: store.load().light ? 75 : 150 });
+    clearTimeout(earT);
+    if (ref.kind === 'episode' && (target.addon || target.local) && !store.load().light) earT = setTimeout(() => listenAlong(sid, o.start || 0), 5000);
+    return n;
+  },
+  'film:do': (what) => film.act(what),
+  'film:place': (where) => film.place(where),
+  'film:close': () => { stopEar(); film.close(); },
+  'window:do': ([what, edge]) => film.buttons(what, edge),
+
   'subs:find': async (sid) => {
     if (!playing || playing.sid !== sid) return { list: [] };
     if (!playing.target.local) return vod.findSubs(playing.what, playing.target);
@@ -432,6 +467,8 @@ const handlers = {
   // { sid, chapters, duration } -> { intro, recap, outro }, each { s, e } in seconds when known
   skips: async ({ sid, chapters, duration, quiet }) => {
     if (!playing || playing.sid !== sid) return {};
+    const outro = skips.fromChapters(chapters, duration).outro;
+    if (store.load().skips === false) return outro ? { outro } : {}; // still used for when to offer the next episode
     const online = store.load().skipLookup !== false;
     const [found, ani] = await Promise.all([skips.find({ what: playing.what, chapters, duration, online }), online ? animeParts(playing, duration) : {}]);
     if (!playing || playing.sid !== sid) return {};
@@ -451,6 +488,7 @@ const handlers = {
     store.saveState();
   },
   close: async () => {
+    if (film) { stopEar(); film.close(); }
     heard.stop();
     ahead.stop();
     openCount++;
@@ -673,6 +711,7 @@ async function smallWindow(o) {
     was.width = width;
     win.setAspectRatio(shape);
     win.setAlwaysOnTop(true, 'screen-saver'); // above full-screen programs too
+    film?.keepShape(shape);
     applyZoom();
     return;
   }
@@ -683,6 +722,7 @@ async function smallWindow(o) {
   small = null;
   win.setAlwaysOnTop(false);
   win.setAspectRatio(0);
+  film?.keepShape(0);
   win.setMaximizable(true);
   win.setFullScreenable(true);
   if (was.bounds) win.setBounds(was.bounds);
@@ -695,16 +735,36 @@ async function smallWindow(o) {
 // Minimize, maximize and close only show while the pointer is along the top of the window.
 const buttons = (shown) => ({ color: '#00000000', symbolColor: shown ? '#d7dae0' : '#00000000', height: 40 });
 function createWindow() {
-  win = new BrowserWindow({
-    width: 1440, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0a0b0d', title: 'Homestand', 
+  const web = { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false };
+  // On a PC the page is a part of its own that can move to another window: over a film, see film.js.
+  win = new (film ? BaseWindow : BrowserWindow)({
+    width: 1440, height: 900, minWidth: 900, minHeight: 600, backgroundColor: '#0a0b0d', title: 'Homestand',
     ...(process.env.HOMESTAND_HIDDEN ? { show: false, x: -5000, y: 0 } : {}), // off-screen for tests
     icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
     titleBarStyle: 'hidden', titleBarOverlay: buttons(false),
-    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false }
+    ...(film ? {} : { webPreferences: web })
   });
+  if (film) {
+    const page = new WebContentsView({ webPreferences: web });
+    page.setBackgroundColor('#0a0b0d');
+    win.setContentView(page);
+    win.webContents = page.webContents;
+    film.setup({ win, page, tell: (d) => send('film', d) });
+    // The page gets to save where a film was before it goes.
+    let gone = false;
+    win.on('close', (e) => {
+      if (gone || (small && !quitting)) return;
+      e.preventDefault();
+      gone = true;
+      const end = () => { if (win && !win.isDestroyed()) win.destroy(); };
+      page.webContents.once('destroyed', end);
+      setTimeout(end, 1500);
+      page.webContents.close({ waitForBeforeUnload: true });
+    });
+  }
   if (process.env.HOMESTAND_HIDDEN) { win.setPosition(-5000, 0); win.showInactive(); }
-  win.setMenuBarVisibility(false);
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  if (!film) win.setMenuBarVisibility(false);
+  win.webContents.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => { if (url !== win.webContents.getURL()) e.preventDefault(); }); // reloading itself is fine
   win.webContents.on('did-finish-load', applyZoom);
@@ -714,7 +774,7 @@ function createWindow() {
   win.on('minimize', () => send('minimized', true));
   win.on('enter-full-screen', () => send('fullscreen', true));
   win.on('leave-full-screen', () => send('fullscreen', false));
-  win.on('closed', () => { win = null; media.stopNow(); });
+  win.on('closed', () => { win = null; if (film) { stopEar(); film.close(); } media.stopNow(); });
 }
 
 // In full screen, Windows can show the video directly and drop the page on top of it, so the controls
@@ -758,7 +818,7 @@ function watchCursor() {
     const p = screen.getCursorScreenPoint();
     const b = win.getContentBounds();
     const inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
-    const near = inside && p.y - b.y < 44 && !win.isFullScreen();
+    const near = inside && p.y - b.y < (film && film.over ? 84 : 44) && (!win.isFullScreen() || !!(film && film.over));
     const key = p.x + ',' + p.y;
     const moved = key !== last;
     last = key;
@@ -774,6 +834,9 @@ else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
     if (screensChanged()) { app.relaunch(); app.exit(0); return; }
+    if (process.platform === 'win32') { // the TV app runs this file too
+      media.setAcross(() => { const d = win && !win.isDestroyed() && screen.getDisplayMatching(win.getBounds()); return d ? Math.round(Math.max(d.size.width, d.size.height) * d.scaleFactor) : 0; });
+    }
     // First, so what was watched elsewhere is there by the time the window is. Finished titles are looked for a little later.
     const began = Date.now();
     trakt.begin((d) => { send('trakt', d); if (d.synced && Date.now() - began > 20000) sweepSeen(); });

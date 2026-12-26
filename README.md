@@ -61,6 +61,7 @@ For Windows and Android TV. Bring your own playlist, your own add-ons, or both.
 - **Skip intro and recap,** and the next episode plays by itself
 - **Subtitles your way:** language, timing, size and position in one panel
 - **Preview pictures** on the position bar
+- **Smooth and light on Windows:** movies and shows play with [mpv](https://mpv.io), so even big 4K films skip quickly and use little memory
 - **Plays nearly everything,** up to 4K, with HDR that looks right on any screen
 - **Audio tracks, quality, speed,** picture fit, and volume up to 200%
 - **Sleep timer,** and **night sound** that evens out loud and quiet parts
@@ -218,7 +219,7 @@ npm install
 npm start
 ```
 
-Put `ffmpeg.exe` and `ffprobe.exe` from a [full FFmpeg build](https://www.gyan.dev/ffmpeg/builds/), plus any DLLs that come with them, in `vendor/ffmpeg`. Then `npm run dist` makes the installer.
+Put `ffmpeg.exe` and `ffprobe.exe` from a [full FFmpeg build](https://www.gyan.dev/ffmpeg/builds/), plus any DLLs that come with them, in `vendor/ffmpeg`, and `mpv.exe` from an [mpv build](https://github.com/shinchiro/mpv-winbuild-cmake/releases) in `vendor/mpv`. Then `npm run dist` makes the installer.
 
 `npm test` runs the tests. `npm run mock` starts a pretend provider at `127.0.0.1:8899` (username `a`, password `demo`), which is handy for trying changes without a real playlist. `node test/mock-addon.js` does the same for add-ons and prints the link to install. To play its videos, add your own sample files to `test/media`.
 
@@ -230,4 +231,4 @@ Only use Homestand with content you have the right to watch. You're responsible 
 
 The pictures use a demo library of classic films and shows and Blender open movies, with invented channels.
 
-Homestand's code is under the [MIT License](LICENSE). It includes FFmpeg and other software under their own licenses, listed in [THIRD-PARTY.md](THIRD-PARTY.md).
+Homestand's code is under the [MIT License](LICENSE). It includes FFmpeg, mpv and other software under their own licenses, listed in [THIRD-PARTY.md](THIRD-PARTY.md).

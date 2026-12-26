@@ -116,3 +116,34 @@
 .tip:has(img:not([hidden])) { padding: 5px 5px 6px; border-radius: 10px; }
 .tip img { width: 224px; min-height: 90px; max-height: 170px; object-fit: contain; background: #000; border-radius: 7px; display: block; }
 .tip img[hidden] { display: none; }
+/* While mpv plays a film, the page lies over the picture in a see-through window (src/main/film.js). */
+html.film, html.film body { background: transparent; }
+/* Not quite nothing: Windows sends presses on a fully clear spot to whatever is under the window. */
+html.film #player { background: #00000003; }
+html.film :is(#nav, #view, #topbar) { visibility: hidden; }
+html.film #player :is(video, .still) { visibility: hidden; }
+.cues { position: absolute; left: 4%; right: 4%; bottom: max(3vh, var(--lift, 13vh)); text-align: center; pointer-events: none; }
+.cues div { margin-top: .3em; white-space: pre-line; }
+.cues span { font-family: 'Segoe UI', sans-serif; font-size: calc(5vh * var(--subsize, 1)); line-height: 1.32; padding: 0 .3em; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+#player:not(.idle, .mini, .dock) .cues { bottom: max(var(--lift, 13vh), 150px); }
+.winb { display: none; position: absolute; top: 0; right: 0; z-index: 3; transition: opacity .12s; }
+html.film #player:not(.fs, .wpip) .winb { display: flex; }
+.winb button { width: 46px; height: 32px; display: grid; place-items: center; color: #d7dae0; -webkit-app-region: no-drag; }
+.winb button:hover { background: #ffffff1f; }
+.winb button:last-child:hover { background: #c42b1c; color: #fff; }
+#player.idle .winb { opacity: 0; pointer-events: none; }
+/* The window is moved and resized by the page itself while it lies over a film: film.js. */
+html.film *, html.film #view::before { -webkit-app-region: no-drag !important; }
+.edges { display: none; }
+html.film #player:not(.fs) .edges { display: block; }
+.edges i { position: absolute; z-index: 4; }
+.edges :is(.n, .s) { left: 0; right: 0; height: 5px; cursor: ns-resize; }
+.edges :is(.e, .w) { top: 0; bottom: 0; width: 5px; cursor: ew-resize; }
+.edges .n, .edges .ne, .edges .nw { top: 0; } .edges .s, .edges .se, .edges .sw { bottom: 0; }
+.edges .e, .edges .ne, .edges .se { right: 0; } .edges .w, .edges .nw, .edges .sw { left: 0; }
+.edges :is(.ne, .nw, .se, .sw) { width: 12px; height: 12px; }
+.edges :is(.nw, .se) { cursor: nwse-resize; } .edges :is(.ne, .sw) { cursor: nesw-resize; }
+/* The whole row with the title holds the window, also while the controls are hidden. */
+html.film #player .pdrag { display: block; height: 84px; pointer-events: auto; }
+html.film .ptop > :not(.pdrag, button) { pointer-events: none; }
+html.film .fs #dragbar { display: grid; left: 70px; right: 70px; }

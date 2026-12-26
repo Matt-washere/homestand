@@ -35,6 +35,20 @@ const makeSettings = (x) => {
   };
   const card = (name, ...rows) => h('section.sgroup', null, name && h('h2', null, name), h('div.scard', null, ...rows.flat().filter(Boolean)));
 
+  // Rows that are seldom needed, folded away under one line. While searching they're an ordinary group, so they can be found.
+  const unfolded = new Set();
+  const fold = (name, hint, ...rows) => {
+    rows = rows.flat().filter(Boolean);
+    if (q) return card(name, ...rows);
+    const inner = h('div.folded', { hidden: !unfolded.has(name) }, ...rows);
+    const head = h('button.set.fold', { type: 'button', 'aria-expanded': String(!inner.hidden), onclick: () => {
+      inner.hidden = !inner.hidden;
+      head.setAttribute('aria-expanded', String(!inner.hidden));
+      if (inner.hidden) unfolded.delete(name); else unfolded.add(name);
+    } }, label(name, hint), icon('right', 18));
+    return h('div.foldbox', null, head, inner);
+  };
+
   // ---- sections ----
   function look() {
     const s = S().settings;
@@ -64,7 +78,7 @@ const makeSettings = (x) => {
   const Servers = makeServers({ sheet: x.sheet, openSheet: x.openSheet, apply, state: S });
   function content() {
     const { mode, addons, bring } = Addons.settingsParts(() => draw());
-    return [card('Movies and shows', mode, bring, Addons.on() && choose('sourceOrder', 'Order of sources', 'Best picture puts the sharpest first, in smaller files many people use, then one a step down. Easiest to play prefers 1080p over big 4K files.', [['best', 'Best picture'], ['easy', 'Easiest to play'], ['addon', 'As the add-on lists them']]), toggle('fetchInfo', 'Look up posters, genres and descriptions', 'For playlist titles. Uses Cinemeta, Metahub and IMDb, which are public movie databases. The first two are sent the titles or IMDb numbers you browse. IMDb data is a 240 MB download, at most every two weeks unless many new titles appear.')),
+    return [card('Movies and shows', mode, bring, Addons.on() && choose('sourceOrder', 'Order of sources', 'Best picture puts sharp files of a sensible size first, neither squeezed nor huge, and otherwise keeps the add-on’s own order. Easiest to play prefers 1080p over big 4K files.', [['best', 'Best picture'], ['easy', 'Easiest to play'], ['addon', 'As the add-on lists them']]), toggle('fetchInfo', 'Look up posters, genres and descriptions', 'For playlist titles. Uses Cinemeta, Metahub and IMDb, which are public movie databases. The first two are sent the titles or IMDb numbers you browse. IMDb data is a 240 MB download, at most every two weeks unless many new titles appear.')),
       h('section.sgroup', null, h('h2', null, 'Add-ons'), addons), Servers.card({ card, label, draw: () => draw() })];
   }
   function player() {
@@ -77,37 +91,52 @@ const makeSettings = (x) => {
     const langs = [['', 'None'], ...SUB_LANGS];
     const colour = (key, name, off) => row(name, '', h('div.row', null, off && h('button.btn', { type: 'button', onclick: async (e) => { e.preventDefault(); await save({ [key]: '' }); paint(); draw(); } }, s[key] ? 'Turn off' : 'Off'),
       h('input', { type: 'color', value: s[key] || '#000000', 'aria-label': name, oninput: debounce(async (e) => { await save({ [key]: e.target.value }); paint(); }, 120) })));
-    return [
-      card('Subtitles', box,
-        choose('subLang', 'Language', 'The one that comes on, and is first in the player’s menu.', langs),
-        choose('subLang2', 'Second choice', 'Used when the first isn’t available.', langs),
-        choose('subWhen', 'Turn on by themselves', 'They’re always ready in the player, on or off. Other languages: only when the sound isn’t in a language chosen above, like anime in Japanese. Dubs start without them.', [['', 'Always'], ['foreign', 'Other languages'], ['off', 'Never']]),
-        toggle('subOnly', 'List only these languages', 'Hides the rest in the player’s menu.'),
-        choose('subSize', 'Size', '', [...new Set([50, 75, 90, 100, 110, 125, 150, 200, s.subSize])].sort((a, b) => a - b).map((n) => [n, `${n}%`]), paint),
-        choose('subLine', 'Position', '', Array.from({ length: 11 }, (_, i) => [-1 - i, i === 2 ? '10% (normal)' : `${i * 5}% up`]), paint),
-        colour('subColor', 'Text color'),
-        choose('subBack', 'Background', '', [['transparent', 'None'], ['#000000a6', 'Shaded'], ['#000000', 'Solid black']], paint),
-        colour('subOutline', 'Outline', true),
-        toggle('subBold', 'Bold', '', paint)),
-      card('Watching', choose('autoTrailer', 'Play trailers while browsing', 'Rest on a featured title or open a movie or show, and its trailer starts behind it after about 5 seconds. Trailers come from YouTube and use more data.', [['', 'Off'], ['muted', 'Muted'], ['sound', 'With sound']]),
-        toggle('trailerDub', 'Dubbed trailers for anime', 'Plays an English dubbed trailer when a show or movie has one. Otherwise you get the usual one, often in Japanese with subtitles.'),
+    // The other way round in Settings: turned on, the page's own player is used.
+    const earlier = row('Use the earlier player', 'Only if movies or shows don’t play right. Counts from the next one you open.', h('input', { type: 'checkbox', checked: s.mpv === false, onchange: (e) => save({ mpv: !e.target.checked }) }));
+    const more = [
+      fold('Trailers', 'Volume, and dubbed ones for anime',
         percent('trailerVol', 'Trailer volume', 'For trailers that start by themselves with sound.'),
-        toggle('moveSeen', 'Move finished titles to Watched', 'A movie or show you’ve finished loses its star and goes under Watched in your Library. Shows go once you’ve seen the latest season, and come back the day before a new one starts.'),
-        toggle('autoNext', 'Play the next episode automatically', 'When an episode ends, start the one after it.'),
-        !TV && toggle('liveRewind', 'Pause and rewind live TV', 'Keeps up to the last 30 minutes of the channel you’re watching on this PC, so you can pause it or go back. HD takes 1 to 2 GB, and 4K about 6. It’s deleted when you change the channel or stop. Starts with the next channel you open.'),
-        toggle('introListen', 'Recognize intros by their sound', 'Listens to the start of each episode and learns a show’s theme song, then shows Skip intro at the right moment for your copy, from the second or third episode on. Nothing is sent anywhere.'),
-        toggle('introAhead', 'Learn intros before you need them', 'The first time you play a show from an add-on, quietly fetches the start of the next two episodes to learn the theme song, usually in time for the first one. Uses the smallest copies that are ready, once for each show, and waits while your video is loading. Needs the setting above.'),
-        toggle('skipLookup', 'Find intros and recaps online', 'Shows Skip intro and Skip recap on episodes, using IntroDB, a free community list of timings. It’s sent the show’s IMDb number, season and episode. Anime also uses AniSkip, which is sent MyAnimeList’s number for the show, the episode and its length. Chapters marked in the file are used either way.'),
-        toggle('fillers', 'Mark filler episodes in anime', 'Shows which episodes are filler or a recap in the episode list, using MyAnimeList’s data. It’s sent the show’s MyAnimeList number.'),
-        toggle('night', 'Night sound', 'Makes quiet parts louder and loud parts quieter, so voices are clear with the volume low. Also in the player, under Audio.', () => Player.night?.()),
-        !TV && toggle('pauseMin', 'Pause when minimized', 'Pauses when you minimize the window.'),
-        !TV && folderRow(),
-        !TV && toggle('peeks', 'Preview pictures', 'Shows a small picture of that moment when you point at the position bar. For add-on sources and downloads.'),
-        toggle('tryNext', 'Try another source by itself', 'When a source from an add-on won’t open, goes on to a similar one, up to twice, before asking you.'),
-        TV && toggle('smooth', 'Smooth mode', 'When a movie or show from an add-on keeps stuttering, carries on from the same spot with a smaller copy: just as sharp if there is one. You can go back with one press. Only one copy is ever open at a time.'),
-        TV && toggle('matchRate', 'Match the TV to the film’s frame rate', 'Stops the slight judder of 24 fps films on a 60 Hz TV. The screen goes dark for a second or two when a film starts and after it ends. Only switches when it helps; live TV never switches.')),
-      !TV && card('Picture and sound', toggle('surround', '5.1 surround sound', 'Turn on if your PC is connected to a surround system. Leave off for headphones or stereo speakers.'),
-        toggle('hdr', 'HDR output', 'For an HDR monitor with HDR switched on in Windows (Win + Alt + B). When off, HDR movies are converted to look right on a normal screen. Changing this restarts Homestand.', () => call('restart')))
+        toggle('trailerDub', 'Dubbed trailers for anime', 'When there is one. Otherwise often in Japanese with subtitles.')),
+      fold('Intros', 'How the timings are found',
+        toggle('introListen', 'Listen for the theme song', 'Learns it from the sound of each episode. Nothing is sent anywhere.'),
+        toggle('introAhead', 'Learn it ahead of time', 'From the start of the next two episodes, once for each show. Needs the setting above.'),
+        toggle('skipLookup', 'Look timings up online', 'From IntroDB and AniSkip. They’re only sent which episode it is and its length.')),
+      fold('Library and episodes', TV ? 'Finished titles and filler labels' : 'Finished titles, filler labels and the downloads folder',
+        toggle('moveSeen', 'Move finished titles to Watched', 'Shows come back the day before a new season.'),
+        toggle('fillers', 'Mark filler episodes in anime', 'From MyAnimeList, which is only sent the show’s number.'),
+        !TV && folderRow()),
+      fold('Advanced', TV ? 'Sources, smooth mode and frame rate' : 'Sources, live rewind, HDR, surround sound, earlier player',
+        toggle('tryNext', 'Try another source by itself', 'When one from an add-on won’t open, up to twice.'),
+        !TV && toggle('peeks', 'Preview pictures', 'Shown when you point at the position bar.'),
+        !TV && toggle('liveRewind', 'Pause and rewind live TV', 'Keeps the last 30 minutes on this PC: 1 to 2 GB in HD, about 6 in 4K. Counts from the next channel you open.'),
+        !TV && toggle('pauseMin', 'Pause when minimized', ''),
+        !TV && toggle('surround', '5.1 surround sound', 'Leave off for headphones or stereo speakers.'),
+        !TV && toggle('hdr', 'HDR output', 'For a monitor with HDR on in Windows (Win + Alt + B). Restarts Homestand.', () => call('restart')),
+        TV && toggle('smooth', 'Smooth mode', 'When a movie or show keeps stuttering, carries on with a smaller copy. One press goes back.'),
+        TV && toggle('matchRate', 'Match the TV to the film’s frame rate', 'Smoother films on a 60 Hz TV. The screen goes dark for a second or two when a film starts and ends.'),
+        !TV && earlier)
+    ];
+    const looks = fold('Size and look', TV ? 'And a second language' : 'And a second language. Size and position are in the player’s subtitle menu too.', box,
+      choose('subSize', 'Size', '', [...new Set([50, 75, 90, 100, 110, 125, 150, 200, s.subSize])].sort((a, b) => a - b).map((n) => [n, `${n}%`]), paint),
+      choose('subLine', 'Position', '', Array.from({ length: 11 }, (_, i) => [-1 - i, i === 2 ? '10% (normal)' : `${i * 5}% up`]), paint),
+      colour('subColor', 'Text color'),
+      choose('subBack', 'Background', '', [['transparent', 'None'], ['#000000a6', 'Shaded'], ['#000000', 'Solid black']], paint),
+      colour('subOutline', 'Outline', true),
+      toggle('subBold', 'Bold', '', paint),
+      choose('subLang2', 'Second language', 'Used when the first isn’t available.', langs),
+      toggle('subOnly', 'List only these languages', 'Hides the rest in the player’s menu.'));
+    return [
+      card('Subtitles',
+        choose('subLang', 'Language', '', langs),
+        choose('subWhen', 'Show them', '', [['', 'Always'], ['foreign', 'When it’s another language'], ['off', 'Only when I turn them on']]),
+        !q && looks),
+      q && looks,
+      card('Playing',
+        toggle('skips', 'Skip intros and recaps', 'A button on episodes, when the timing is known.'),
+        toggle('autoNext', 'Play the next episode by itself', ''),
+        toggle('night', 'Night sound', 'Quiet voices louder, loud scenes softer. Also in the player, under Audio.', () => Player.night?.()),
+        choose('autoTrailer', 'Trailers while browsing', '', [['', 'Off'], ['muted', 'Muted'], ['sound', 'With sound']])),
+      ...(q ? more : [card('More', ...more)])
     ].filter(Boolean);
   }
   function lists() {

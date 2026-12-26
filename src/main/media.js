@@ -229,8 +229,9 @@ const webHeaders = (s) => ({ 'User-Agent': s.userAgent, ...s.headers });
 // Memory for video that's loaded and not being shown, in MB: more on PCs that have plenty.
 const ROOM = os.totalmem() > 15e9 ? 900 : os.totalmem() > 7.5e9 ? 500 : 300;
 const roomNow = () => (store.load().light ? 150 : ROOM); // 'Lower usage' in Settings
+const EASY = 250; // enough where going further back can be loaded again; the player takes more, up to most, for very big files
 // fill: whether a second short download is fine. A playlist provider may count it as another stream, so only with add-ons.
-const reply = (s) => ({ sid: s.sid, live: s.live, room: roomNow(), local: s.local, rewind: !!s.keep, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu,
+const reply = (s) => ({ sid: s.sid, live: s.live, room: (s.addon || s.local) && !s.live ? Math.min(EASY, roomNow()) : roomNow(), most: roomNow(), local: s.local, rewind: !!s.keep, fill: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu,
   peek: (!!s.addon || s.local) && !s.live && !s.tile && !s.menu && !!s.info && !!s.info.video && !s.info.hls && s.info.duration > 60 && store.load().peeks !== false, ...s.info, base: `http://127.0.0.1:${port}/${TOKEN}/${s.sid}` });
 
 // Tiles: pictures up to 1080p are passed through as they are; anything that has to be re-encoded becomes 720p.
@@ -245,6 +246,8 @@ function tilePick(variants) {
   const known = variants.filter((v) => tall(v));
   return known.length ? known.reduce((a, b) => (tall(b) < tall(a) ? b : a)) : null;
 }
+// How many dots across the screen Homestand is on can show, set by main.js; 0 when that isn't known.
+let across = () => 0;
 function buildArgs(s, o) {
   const { info, live, menu } = s;
   const pick = menu && (menu.variants[o.quality] || (s.tile && tilePick(menu.variants)) || menu.variants[0]);
@@ -255,8 +258,11 @@ function buildArgs(s, o) {
   const sub = menu ? null : info.subs.find((x) => x.index === o.sub);
   const burn = sub && sub.type === 'image';
   const convert = !!(v && v.hdr && o.sdr); // HDR picture, ordinary screen
+  const dots = convert && o.fit ? (s.across ??= across()) : 0; // the same all film long, so that every piece of it fits together
   const a = ['-hide_banner', '-loglevel', 'warning', '-nostdin', ...(convert && hasPlacebo() ? ['-init_hw_device', 'vulkan'] : []), ...(menu ? [] : inputArgs(s, live))];
   if (convert && !menu) a.push('-hwaccel', 'd3d11va');
+  // The card does this decoding. Each of ffmpeg's own threads would only hold on to more 4K pictures: 300 MB in use, 1.2 GB set aside.
+  if (convert && !menu && v.codec === 'hevc' && hasPlacebo() && encoder && encoder[0] === 'h264_nvenc') a.push('-threads', '1');
   if (live) a.push('-fflags', '+genpts+discardcorrupt', '-analyzeduration', '1000000', '-probesize', '2000000');
   let zero = [];
   const from = o.start > 0 ? ['-ss', o.start.toFixed(3)] : [];
@@ -287,7 +293,9 @@ function buildArgs(s, o) {
       // Each field is its own moment: one picture per field gives the full 60 a second. A tile the processor has to encode gets half.
       if (v.interlaced) f.push(`bwdif=mode=${s.tile && s.cpu ? 'send_frame' : 'send_field'}:deint=interlaced`);
       // The small gamma lift matches studio-made SDR versions of the same scenes.
-      if (v.hdr && hasPlacebo()) f.push('libplacebo=tonemapping=bt.2390:gamut_mode=perceptual:gamma=1.06:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p');
+      // A 4K film on a smaller screen is made that size here, as it has to be converted anyway: the same picture for less work and memory.
+      const wide = !burn && !s.tile && !menu && dots >= 1280 && v.w > dots * 1.1 ? `w=${dots & ~1}:h=${Math.round(v.h * dots / v.w / 2) * 2}:downscaler=mitchell:` : '';
+      if (v.hdr && hasPlacebo()) f.push('libplacebo=' + wide + 'tonemapping=bt.2390:gamut_mode=perceptual:gamma=1.06:colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv:format=yuv420p');
       else if (v.hdr) f.push('zscale=t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv');
       if (s.tile) f.push(`scale=-2:'min(${s.cpu ? TILE_CPU : TILE_ENCODE},ih)'`); // a tile that has to be re-encoded is made smaller first
       f.push('format=yuv420p');
@@ -370,7 +378,7 @@ async function serve(req, res) {
   const num = (k) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : -1);
   const start = Math.max(0, num('start'));
   const ear = !s.tile && !s.live && !fill ? onTap(s.sid, start) : null;
-  const { args, text, listen } = buildArgs(s, { start, audio: num('audio'), sub: num('sub'), quality: num('quality'), tc: q.get('tc') === '1', sdr: q.get('sdr') === '1', hevc: q.get('hevc') === '1', listen: ear ? ear.seconds : 0, fill: fill && { end: num('end'), pts: num('pts'), dts: num('dts') } });
+  const { args, text, listen } = buildArgs(s, { start, audio: num('audio'), sub: num('sub'), quality: num('quality'), tc: q.get('tc') === '1', sdr: q.get('sdr') === '1', fit: true, hevc: q.get('hevc') === '1', listen: ear ? ear.seconds : 0, fill: fill && { end: num('end'), pts: num('pts'), dts: num('dts') } });
   const p = spawn(tool('ffmpeg'), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe', text ? 'pipe' : 'ignore', listen ? 'pipe' : 'ignore'] });
   if (listen) { p.stdio[4].on('data', (d) => ear.write(d)); p.stdio[4].on('end', () => ear.end()); p.stdio[4].on('error', () => {}); }
   if (fill) s.filler = p; else s.proc = p;
@@ -604,4 +612,4 @@ function stopNow() {
   tiles.clear();
 }
 
-module.exports = { peek, castPlan, castServe, castable, ROOM, trailer, embed, explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, openTile, closeTile, closeTiles, tileCount, tilePick, setSubs: (f) => { onSubs = f; }, setRewind: (f) => { onRewind = f; }, setTap: (f) => { onTap = f; }, ffmpegPath: () => tool('ffmpeg') };
+module.exports = { peek, castPlan, castServe, castable, ROOM, trailer, embed, explain, overLimit, subtitle, start, open, close, stopNow, check, readCues, buildArgs, inputArgs, openTile, closeTile, closeTiles, tileCount, tilePick, setAcross: (n) => { across = n; }, setSubs: (f) => { onSubs = f; }, setRewind: (f) => { onRewind = f; }, setTap: (f) => { onTap = f; }, ffmpegPath: () => tool('ffmpeg') };

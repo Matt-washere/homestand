@@ -112,7 +112,7 @@ class StreamPlayer {
     this.v.load();
   }
   ahead() {
-    if (this.remote) return 0;
+    if (this.remote) return this.remote.ahead?.() || 0;
     const b = this.v.buffered;
     const t = this.v.currentTime;
     for (let i = 0; i < b.length; i++) if (t >= b.start(i) && t <= b.end(i)) return b.end(i) - t;
@@ -120,7 +120,9 @@ class StreamPlayer {
   }
   // Big files fill the memory there is long before the usual times are up, so what's ahead leaves room for what's behind.
   limits() {
-    const secs = this.rate ? (this.src?.room || 300) * 1e6 / this.rate : Infinity;
+    if (this.remote?.limits) return this.remote.limits();
+    const room = this.src?.room || 300;
+    const secs = this.rate ? Math.max(room * 1e6, Math.min((this.src?.most || room) * 1e6, this.rate * 60)) / this.rate : Infinity; // a minute's worth at least
     return { front: Math.min(this.front, Math.max(10, secs * 0.5)), back: Math.min(this.back, Math.max(10, secs * 0.35)) };
   }
   // remote: set while another device is playing this instead (see cast.js). It answers for the video element.

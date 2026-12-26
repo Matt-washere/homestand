@@ -1040,3 +1040,12 @@ dialog.who h1 { font-size: 38px; margin: 0; }
 .sbody select, .sbody .set .btn:not(.primary) { border-radius: 10px; background-color: #1c2142; }
 .sbody select:hover, .sbody .set .btn:not(.primary):hover { background-color: #272e59; }
 @media (max-width: 1150px) { .sside { width: 200px; padding-right: 12px; } .settings2 { gap: 24px; } }
+/* settings folded away under one line */
+.sbody .fold { width: 100%; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+.sbody .fold > .i { flex: none; color: var(--dim); transition: transform .15s; }
+.sbody .fold[aria-expanded=true] > .i { transform: rotate(90deg); }
+.sbody .fold:hover b { color: #fff; }
+.sbody .fold:hover > .i { color: var(--text); }
+.scard > .set + .foldbox, .scard > .foldbox + .foldbox { border-top: 1px solid #ffffff17; }
+.folded { padding: 0 0 10px 22px; }
+.folded > .set + .set, .folded > .subprev + .set { border-top: 1px solid #ffffff17; }

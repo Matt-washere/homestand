@@ -4,6 +4,10 @@
 - Build: [FFmpeg 8.1.1 full build (shared)](https://github.com/GyanD/codexffmpeg/releases/tag/8.1.1) by Gyan Doshi
 - Source: [FFmpeg 8.1.1](https://ffmpeg.org/releases/) and the [build's library list](https://www.gyan.dev/ffmpeg/builds/)
 
+**mpv.** The Windows installer includes an unmodified mpv program, which Homestand runs as a separate process to play movies and shows. It is licensed under the [GNU GPL v2 or later](https://github.com/mpv-player/mpv/blob/master/Copyright), and this build, with the FFmpeg inside it, under the GPL v3.
+- Build: [mpv-winbuild-cmake 20261210](https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210), git afd386480c
+- Source: [mpv](https://github.com/mpv-player/mpv) and the [build's recipes](https://github.com/shinchiro/mpv-winbuild-cmake)
+
 **Electron.** [MIT License](https://github.com/electron/electron/blob/main/LICENSE). Chromium's notices are installed as `LICENSES.chromium.html`.
 
 **Plus Jakarta Sans.** The [SIL Open Font License 1.1](src/renderer/fonts/LICENSE.txt).
