@@ -307,7 +307,7 @@ function buildArgs(s, o) {
   }
   if (o.from > 0) zero = ['-output_ts_offset', o.from.toFixed(3)]; // a kept channel, carrying on after a break
   a.push(...zero, '-max_muxing_queue_size', '4096', '-movflags', '+empty_moov+default_base_moof+frag_discont+negative_cts_offsets' + (live && !s.keep ? '' : '+frag_keyframe'),
-    '-frag_duration', '400000', '-flush_packets', '1', '-f', 'mp4', 'pipe:1');
+    '-frag_duration', o.fill ? '20000' : '400000', '-flush_packets', '1', '-f', 'mp4', 'pipe:1'); // filling in behind: picture by picture, so the window sees the last one arrive
   const text = sub && sub.type === 'text';
   if (text) a.push('-map', `0:${sub.index}`, '-c:s', 'webvtt', '-flush_packets', '1', '-f', 'webvtt', 'pipe:3');
   // A small mono copy of the start of an episode's sound, for recognising its intro (heard.js).
@@ -524,40 +524,69 @@ async function castServe(sid, o, req, res) {
 }
 
 // ---- a small picture from anywhere in the video, for the position bar ----
-// Made from the full picture nearest before that moment, one at a time, over a short download of its own. So it's only for
-// files on this PC and from add-ons: a playlist provider may count it as another stream. Kept for as long as the video is open.
+// Made from the full picture nearest before that moment, over a short download of its own. So it's only for files on this PC
+// and from add-ons: a playlist provider may count it as another stream. Kept for as long as the video is open.
+// ahead: fetched before anyone asked. One of those runs at a time, so what's pointed at never waits behind them.
 const STEPS = 240; // how finely a video is divided
+const TRIES = 2;
 const peekStep = (dur) => Math.max(5, dur / STEPS);
-async function peek({ sid, at }) {
+async function peek({ sid, at, ahead }) {
   const s = cur;
   if (!s || s.sid !== sid || !reply(s).peek) return null;
   const step = peekStep(s.info.duration);
   const n = Math.max(0, Math.min(Math.floor(s.info.duration / step), Math.round(at / step)));
-  s.peeks = s.peeks || new Map();
-  if (!s.peeks.has(n)) {
-    const mine = (s.peekSeq = (s.peekSeq || 0) + 1);
-    await s.peeking; // the one being made is let finish: it's nearly there, and likely close to what's wanted
-    if (cur !== s || mine !== s.peekSeq) return null; // the pointer has moved on
-    if (!s.peeks.has(n)) { s.peeking = still(s, Math.min(n * step, s.info.duration - 1)).then((d) => { if (d || cur === s) s.peeks.set(n, d); }); await s.peeking; s.peeking = null; }
+  s.peeks = s.peeks || new Map();   // number -> picture
+  s.missed = s.missed || new Map(); // number -> times it failed
+  s.making = s.making || new Map(); // number -> being made
+  const mine = ahead ? 0 : (s.peekSeq = (s.peekSeq || 0) + 1);
+  while (!s.peeks.has(n) && !s.making.has(n) && s.making.size >= (ahead ? 1 : 2)) {
+    await Promise.race(s.making.values());
+    if (cur !== s || (mine && mine !== s.peekSeq)) return null; // the pointer has moved on
   }
+  if (!s.peeks.has(n) && !s.making.has(n) && (s.missed.get(n) || 0) < TRIES) {
+    s.making.set(n, still(s, Math.min(n * step, s.info.duration - 1)).then((d) => {
+      s.making.delete(n);
+      if (d) s.peeks.set(n, d); else s.missed.set(n, (s.missed.get(n) || 0) + 1);
+    }));
+  }
+  await s.making.get(n);
   const pic = s.peeks.get(n);
-  return pic ? { n, step, pic } : null;
+  return cur === s && pic ? { n, step, pic } : null;
 }
-function still(s, at) {
+// Runs ffmpeg for a small picture and answers with what it wrote.
+function little(s, args, input) {
+  return new Promise((ok) => {
+    const p = spawn(tool('ffmpeg'), ['-hide_banner', '-loglevel', 'error', ...args], { windowsHide: true, stdio: [input ? 'pipe' : 'ignore', 'pipe', 'ignore'] });
+    s.peekers = (s.peekers || new Set()).add(p);
+    const parts = [];
+    const t = setTimeout(() => p.kill('SIGKILL'), 15000);
+    p.stdout.on('data', (d) => parts.push(d));
+    p.on('error', () => { clearTimeout(t); s.peekers.delete(p); ok(Buffer.alloc(0)); });
+    p.on('close', () => { clearTimeout(t); s.peekers.delete(p); ok(Buffer.concat(parts)); });
+    if (input) { p.stdin.on('error', () => {}); p.stdin.end(input); }
+  });
+}
+async function still(s, at) {
   const v = s.info.video;
   // An HDR picture is brought down to what a small ordinary one can show. Said outright, as not every file says it for each picture.
   const hdr = v.hdr ? `,zscale=tin=${v.hlg ? 'arib-std-b67' : 'smpte2084'}:pin=bt2020:min=bt2020nc:rin=tv:t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p` : ',format=yuv420p';
-  const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', ...inputArgs(s, false), ...(isHttp(s.url) ? ['-probesize', '1000000', '-analyzeduration', '0'] : []), '-noaccurate_seek', '-skip_frame', 'nokey', '-threads', '2',
-    '-ss', Math.max(0, at).toFixed(2), '-i', s.url, '-map', `0:${v.index}`, '-an', '-sn', '-frames:v', '1', '-vf', `scale=320:-2:flags=fast_bilinear${hdr}`, '-q:v', '5', '-c:v', 'mjpeg', '-strict', 'unofficial', '-f', 'image2pipe', '-'];
-  return new Promise((ok) => {
-    const p = spawn(tool('ffmpeg'), args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-    s.peeker = p;
-    const parts = [];
-    const t = setTimeout(() => p.kill('SIGKILL'), 8000);
-    p.stdout.on('data', (d) => parts.push(d));
-    p.on('error', () => ok(''));
-    p.on('close', () => { clearTimeout(t); const b = Buffer.concat(parts); ok(b.length > 200 ? 'data:image/jpeg;base64,' + b.toString('base64') : ''); });
-  });
+  const file = [...inputArgs(s, false), ...(isHttp(s.url) ? ['-probesize', '1000000', '-analyzeduration', '0'] : [])];
+  const from = ['-ss', Math.max(0, at).toFixed(2), '-i', s.url, '-map', `0:${v.index}`, '-an', '-sn', '-frames:v', '1'];
+  const out = ['-vf', `scale=320:-2:flags=fast_bilinear${hdr}`, '-q:v', '5', '-c:v', 'mjpeg', '-strict', 'unofficial', '-f', 'image2pipe', '-'];
+  let b = Buffer.alloc(0);
+  // Only the one full picture is fetched, then opened here. Opening it straight from the file reads on through several more
+  // of them first: 35 MB and 9 seconds for a big 4K film, against 8 MB and 3 seconds.
+  if (!s.whole) {
+    const one = await little(s, ['-nostdin', ...file, ...from, '-c', 'copy', '-f', 'matroska', '-']);
+    if (cur !== s) return '';
+    if (one.length > 200) b = await little(s, ['-threads', '2', '-i', '-', '-frames:v', '1', ...out], one);
+  }
+  // A few kinds of file can't be taken apart like that.
+  if (b.length <= 200 && cur === s) {
+    b = await little(s, ['-nostdin', ...file, '-noaccurate_seek', '-skip_frame', 'nokey', '-threads', '2', ...from, ...out]);
+    if (b.length > 200) s.whole = true;
+  }
+  return b.length > 200 ? 'data:image/jpeg;base64,' + b.toString('base64') : '';
 }
 
 async function close() {
@@ -565,11 +594,11 @@ async function close() {
   cur = null;
   if (!s) return;
   s.run = null;
-  await Promise.all([kill(s.filler), kill(s.proc), kill(s.peeker)]);
+  await Promise.all([kill(s.filler), kill(s.proc), ...[...(s.peekers || [])].map(kill)]);
   if (s.keep) s.keep.close().catch(() => {});
 }
 function stopNow() {
-  for (const s of [cur, ...tiles.values()]) for (const p of [s && s.proc, s && s.filler, s && s.peeker]) if (p) p.kill('SIGKILL');
+  for (const s of [cur, ...tiles.values()]) for (const p of [s && s.proc, s && s.filler, ...((s && s.peekers) || [])]) if (p) p.kill('SIGKILL');
   if (cur) cur.run = null;
   cur = null;
   tiles.clear();

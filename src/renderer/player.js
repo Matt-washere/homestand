@@ -53,15 +53,14 @@ const Player = (() => {
   const starB = btn('star', 'Favorite', () => fav());
   const fullB = btn('full', 'Full screen (F)', () => fullScreen());
   const fullScreen = () => { if (small.on) small(false); else api.call('fullscreen'); };
-  const sideB = h('button.sidetab', { title: 'Episodes', 'aria-label': 'Episodes', onclick: quiet(() => drawerToggle()) }, icon('left', 26));
   const menu = h('div.pmenu', { hidden: true, onclick: (e) => e.stopPropagation() });
   const drawer = h('aside.drawer', { hidden: true, onclick: (e) => e.stopPropagation() });
   const upnext = h('button.upnext', { hidden: true, onclick: quiet(() => next()) });
   const skipB = h('button.skipb', { hidden: true, onclick: quiet(() => skipPart()) });
   const controls = h('div.controls', { onclick: (e) => e.stopPropagation() }, seekrow,
-    h('div.ctlrow', null, playB, nextB, volB, volBox, liveB, h('div.grow'), speedB, ccB, audioB, starB, listB, epsB, cogB, fitB, castB,
+    h('div.ctlrow', null, h('div.pgroup', null, playB, nextB, volB, volBox, liveB), h('div.grow'), h('div.pgroup', null, speedB, ccB, audioB, starB, listB, epsB, cogB, fitB, castB,
       btn('pip', 'Picture in picture: add a channel, game or show (I)', () => window.Pip?.toggle()),
-      btn('popout', 'Small window on top of other apps (Shift+I)', () => small(true)), moreB));
+      btn('popout', 'Small window on top of other apps (Shift+I)', () => small(true)), moreB)));
   const top = h('div.ptop', null, h('div.pdrag'), btn('left', 'Back (Esc)', () => mini(true)), h('div.ptext', null, title, sub), hdrTag, fpsTag, h('div.grow'), fullB);
   // The small window's own few controls.
   const wipPlay = btn('pause', 'Pause (Space)', () => toggle(), '.big');
@@ -71,7 +70,7 @@ const Player = (() => {
   const miniPlay = btn('pause', 'Pause', () => toggle());
   const miniTitle = h('span');
   const waiting = makeWaiting(video, spin);
-  root.append(video, waiting.still, elsewhere, waiting.logo, spin, err, top, controls, wip, sideB, menu, drawer, upnext, skipB,
+  root.append(video, waiting.still, elsewhere, waiting.logo, spin, err, top, controls, wip, menu, drawer, upnext, skipB,
     h('div.minibar', null, miniPlay, miniTitle, btn('close', 'Stop', () => stop())));
 
   let now = null; // { ref, meta, info }
@@ -87,7 +86,7 @@ const Player = (() => {
     error: (m) => fail(m),
     ended: () => {
       if (now?.info?.notice) { const { ref } = now; stop(true); toast("That was a short message from the source, not the video. It may still be getting ready. Try again later, or choose another."); App.chooseSource(ref); return; }
-      save(true); if (now?.meta.next?.() && App.settings.autoNext) next(); else stop(true);
+      save(true); if (!Sleep.ended() && now?.meta.next?.() && App.settings.autoNext) next(); else stop(true);
     }
   });
 
@@ -95,22 +94,28 @@ const Player = (() => {
   // graph; it's only built the first time it's asked for, so ordinary playback is untouched.
   let level = Math.max(0, Math.min(2, +(localStorage.vol ?? 1) || 0));
   let boost = null;
+  // Night sound goes the same way: quiet parts come up and loud ones down.
+  const night = () => !!App.settings?.night;
   function amplify(v) {
     if (!boost) {
-      if (v <= 1) return;
+      if (v <= 1 && !night()) return;
       const ctx = new AudioContext({ latencyHint: 'playback' });
       const out = ctx.destination;
       out.channelCount = Math.min(6, out.maxChannelCount); // keep 5.1 when there are speakers for it
       const gain = ctx.createGain();
       ctx.createMediaElementSource(video).connect(gain);
-      if (out.channelCount > 2) gain.connect(out);
-      else {
-        const limit = new DynamicsCompressorNode(ctx, { threshold: -2, knee: 0, ratio: 20, attack: 0.002, release: 0.15 }); // loud moments don't crackle
-        gain.connect(limit).connect(out);
-      }
-      boost = { ctx, gain };
+      const limit = new DynamicsCompressorNode(ctx, { threshold: -2, knee: 0, ratio: 20, attack: 0.002, release: 0.15 }); // loud moments don't crackle
+      limit.connect(out);
+      const even = new DynamicsCompressorNode(ctx, { threshold: -42, knee: 18, ratio: 6, attack: 0.004, release: 0.35 }); // makes up the loudness it takes by itself
+      const cap = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 0, ratio: 20, attack: 0.001, release: 0.1 });
+      even.connect(cap).connect(out);
+      const usual = out.channelCount > 2 ? out : limit;
+      let on = null;
+      const route = () => { if (on === night()) return; on = night(); gain.disconnect(); gain.connect(on ? even : usual); };
+      boost = { ctx, gain, route };
       video.addEventListener('play', () => ctx.resume());
     }
+    boost.route();
     boost.ctx.resume();
     boost.gain.gain.value = Math.max(1, v);
   }
@@ -133,6 +138,7 @@ const Player = (() => {
     volTip.textContent = `${Math.round(v * 100)}%`;
     volTip.style.left = `${8 + v / 2 * 124}px`;
     volB.replaceChildren(picon(v ? 'vol' : 'mute'));
+    vol.style.setProperty('--v', `${v * 50}%`); // the bar runs to 200%
     localStorage.vol = level;
     if (!window.Pip?.heard()) localStorage.mute = video.muted ? '1' : '0'; // silent only while the small window is heard
   }
@@ -140,15 +146,15 @@ const Player = (() => {
   showVol();
   function showPlay() {
     const paused = !sp.wantPlay;
-    playB.replaceChildren(icon(paused ? 'play' : 'pause', 32));
+    playB.replaceChildren(picon(paused ? 'play' : 'pause'));
     playB.title = paused ? 'Play (Space)' : 'Pause (Space)';
     playB.setAttribute('aria-label', playB.title);
-    miniPlay.replaceChildren(icon(paused ? 'play' : 'pause', 18));
-    wipPlay.replaceChildren(icon(paused ? 'play' : 'pause', 34));
+    miniPlay.replaceChildren(picon(paused ? 'play' : 'pause', 18));
+    wipPlay.replaceChildren(picon(paused ? 'play' : 'pause', 34));
     wipPlay.title = playB.title;
   }
   video.addEventListener('play', showPlay);
-  video.addEventListener('play', () => { if (level > 1) amplify(level); });
+  video.addEventListener('play', () => { if (level > 1 || night()) amplify(level); });
   video.addEventListener('pause', showPlay);
 
   // meta: { title, sub, logo, art (the title's own lettering), cat, fav, prog(): current programme, next(): { ref, meta } | null }
@@ -178,9 +184,6 @@ const Player = (() => {
     starB.hidden = listB.hidden = liveB.hidden = !live;
     speedB.hidden = live;
     epsB.hidden = ref.kind !== 'episode';
-    sideB.hidden = ref.kind === 'movie';
-    sideB.title = live ? 'Channel list' : 'Episodes';
-    sideB.setAttribute('aria-label', sideB.title);
     fpsTag.hidden = hdrTag.hidden = ccB.hidden = audioB.hidden = cogB.hidden = true;
     castB.classList.toggle('on', !!cast.on);
     starB.classList.toggle('on', !!meta.fav);
@@ -207,7 +210,7 @@ const Player = (() => {
       fpsTag.hidden = !fps;
       fpsTag.textContent = fps + ' fps';
       ccB.hidden = live && !info.subs.length;
-      audioB.hidden = info.audio.length < (live ? 2 : 1);
+      audioB.hidden = info.audio.length < 1;
       cogB.hidden = !(info.qualities?.length > 1);
       side = -1;
       lastSub = null;
@@ -246,7 +249,7 @@ const Player = (() => {
   }
   // The theme recognised by its sound (heard.js), which beats any time from online.
   api.on('heard', ({ sid, intro }) => { if (now?.info?.sid === sid && intro) now.parts = { ...(now.parts || {}), intro, heard: true }; });
-  const NAMES = { recap: 'Skip recap', intro: 'Skip intro' };
+  const NAMES = { recap: 'Skip recap', intro: 'Skip intro', ending: 'Skip ending' };
   // Timings from online were measured on someone else's copy, which can start its intro a little later than this one.
   // So the button shows up to LEAD seconds early. Pressed before the time given, that moment is taken as the real start:
   // the end moves by as much, and the difference is kept for this show and release (chapters in the file need none).
@@ -254,18 +257,18 @@ const Player = (() => {
   function partNow(t) {
     const p = now?.parts;
     if (!p) return null;
-    const lead = 'shift' in p && !p.heard ? LEAD : 0;
-    const k = ['recap', 'intro'].find((x) => p[x] && p[x].e - p[x].s >= 5 && t >= p[x].s - lead && t < p[x].e - 2);
+    const lead = (x) => ('shift' in p && !p.heard && !p[x].sure && x !== 'ending' ? LEAD : 0);
+    const k = ['recap', 'intro', 'ending'].find((x) => p[x] && p[x].e - p[x].s >= 5 && t >= p[x].s - lead(x) && t < p[x].e - 2);
     return k ? { kind: k, ...p[k] } : null;
   }
   function skipPart() {
     const t = sp.src ? sp.time() : 0;
     const p = sp.src && partNow(t);
     if (!p) return false;
-    const early = 'shift' in now.parts && !now.parts.heard && t < p.s - 1 ? t - p.s : 0;
+    const early = 'shift' in now.parts && !now.parts.heard && !p.sure && t < p.s - 1 ? t - p.s : 0;
     if (early) {
       const by = early;
-      now.parts = { ...Object.fromEntries(Object.entries(now.parts).filter(([k]) => k !== 'shift').map(([k, v]) => [k, { s: Math.max(0, v.s + by), e: Math.max(0, v.e + by) }])), shift: (now.parts.shift || 0) + by };
+      now.parts = { ...Object.fromEntries(Object.entries(now.parts).filter(([k]) => k !== 'shift').map(([k, v]) => [k, v.sure ? v : { s: Math.max(0, v.s + by), e: Math.max(0, v.e + by) }])), shift: (now.parts.shift || 0) + by };
       api.call('skips:learn', { sid: now.info.sid, shift: now.parts.shift }).catch(() => {});
       toast(`Intro times moved ${Math.round(-by)}s earlier for this show`);
     }
@@ -588,7 +591,7 @@ const Player = (() => {
     if (d.list) { cast.list = d.list; cast.looking = d.looking; if (!menu.hidden && menu.dataset.which === 'cast') castPanel(); }
     if (!d.state || !cast.on || !sp.remote || !now?.info || d.sid !== now.info.sid) return;
     if (d.state === 'GONE') { castEnd(true); toast(d.why || `${d.name} stopped.`); return; }
-    if (d.state === 'ENDED') { save(true); if (now.meta.next?.() && App.settings.autoNext) next(); else stop(true); return; }
+    if (d.state === 'ENDED') { save(true); if (!Sleep.ended() && now.meta.next?.() && App.settings.autoNext) next(); else stop(true); return; }
     sp.remote.told(d);
     if (d.state !== 'BUFFERING' && (d.state === 'PLAYING') !== sp.wantPlay) { sp.wantPlay = d.state === 'PLAYING'; showPlay(); } // someone used the TV's remote
     waiting.busy(d.state === 'BUFFERING', 'load');
@@ -611,7 +614,8 @@ const Player = (() => {
     const pc = d && d.size ? ` ${Math.floor(d.got / d.size * 100)}%` : '';
     const words = !d ? '' : d.state === 'done' ? 'Downloaded. It’s in your Library.' : d.state === 'failed' ? d.error : d.state === 'paused' ? `Paused at${pc}` : d.state === 'waiting' ? d.why || 'Waiting its turn' : `Downloading${pc}`;
     menu.replaceChildren(column('More', opt('Copy stream link', false, closing(() => api.call('stream:copy', now.info?.sid).then(() => toast('Stream link copied'), (e) => toast(e.message)))),
-      !live && opt(d?.state === 'done' ? 'Downloaded' : 'Download this video', d?.state === 'done', closing(() => { if (d?.state === 'done') toast('This is already in your Library, under Downloaded.'); else if (d?.state === 'going') toast('This is already downloading. See Library, under Downloaded.'); else download(); }), words)));
+      !live && opt(d?.state === 'done' ? 'Downloaded' : 'Download this video', d?.state === 'done', closing(() => { if (d?.state === 'done') toast('This is already in your Library, under Downloaded.'); else if (d?.state === 'going') toast('This is already downloading. See Library, under Downloaded.'); else download(); }), words)),
+      column('Sleep timer', ...Sleep.choices(!live).map(([v, t]) => opt(t, Sleep.is(v), closing(() => Sleep.set(v)), Sleep.is(v) && Sleep.left()))));
   }
   async function download() {
     if (!now?.info) { toast('Wait until the video has opened.'); return; }
@@ -678,7 +682,7 @@ const Player = (() => {
     if (p && skipB.dataset.kind !== p.kind) { skipB.dataset.kind = p.kind; skipB.replaceChildren(NAMES[p.kind], h('kbd', null, 'S')); }
     skipB.hidden = !p;
     const credits = now.parts?.outro && D - now.parts.outro.s < 600 && t >= now.parts.outro.s; // end credits known: offer the next one when they start
-    const n = D > 300 && (D - t < 40 || credits) && now.meta.next?.();
+    const n = D > 300 && (D - t < 40 || credits) && !Sleep.last() && now.meta.next?.();
     if (n && upnext.hidden) upnext.replaceChildren(icon('next', 18), 'Next: ' + (n.meta.sub || n.meta.title));
     upnext.hidden = !n;
     if (Date.now() - lastSave > 5000 && (sp.remote ? sp.wantPlay : !video.paused)) save();
@@ -698,7 +702,7 @@ const Player = (() => {
   let dragging = false;
   setInterval(paint, 250);
   // Small pictures over the bar. The nearest one there is shows at once, and the right one takes its place when it's ready.
-  // While plenty of the video is loaded, a few dozen spread over it are fetched ahead, so there's always one near.
+  // While plenty of the video is loaded, many more spread over it are fetched ahead, so there's always one near.
   const Peeks = (() => {
     let sid = '';
     let have = new Map(); // seconds -> picture
@@ -706,7 +710,7 @@ const Player = (() => {
     let busy = false;
     let t;
     let ahead = 0;
-    const SPREAD = 32;
+    const SPREAD = 127; // in a film of two and a half hours, one every 70 seconds
     const ok = () => !!now?.info?.peek && !sp.remote;
     function reset() { sid = now?.info?.sid || ''; have = new Map(); want = -1; ahead = 0; tipPic.hidden = true; tipPic.removeAttribute('src'); }
     const near = (s) => { let best = null; for (const k of have.keys()) if (best === null || Math.abs(k - s) < Math.abs(best - s)) best = k; return best; };
@@ -716,11 +720,11 @@ const Player = (() => {
       if (tipPic.src !== have.get(k)) tipPic.src = have.get(k);
       tipPic.hidden = false;
     }
-    async function get(s) {
+    async function get(s, early) {
       const mine = sid;
-      busy = true;
-      const r = await api.call('peekAt', { sid: mine, at: s }).catch(() => null);
-      busy = false;
+      if (early) busy = true;
+      const r = await api.call('peekAt', { sid: mine, at: s, ahead: !!early }).catch(() => null);
+      if (early) busy = false;
       if (mine !== sid) return;
       if (r) have.set(r.n * r.step, r.pic);
       if (want >= 0) { draw(want); }
@@ -738,11 +742,11 @@ const Player = (() => {
     // Out of the middle first: 1/2, then quarters, eighths and so on.
     const spot = (n) => { let f = 0; let d = 0.5; for (let i = n + 1; i; i >>= 1, d /= 2) if (i & 1) f += d; return f; };
     setInterval(() => {
-      if (!ok() || busy || App.settings.light || !sp.wantPlay || document.hidden) return;
+      if (!ok() || busy || App.settings.light) return;
       if (now.info.sid !== sid) reset();
       if (ahead >= SPREAD || !sp.src || sp.ahead() < Math.min(40, sp.limits().front * 0.6)) return;
-      get(spot(ahead++) * now.info.duration);
-    }, 2500);
+      get(spot(ahead++) * now.info.duration, true);
+    }, 700);
     return { show, leave: () => { want = -1; clearTimeout(t); } };
   })();
   bar.addEventListener('pointerleave', () => Peeks.leave());
@@ -803,7 +807,7 @@ const Player = (() => {
     menu.replaceChildren(column('Audio Tracks', ...audio.map((a, i) => {
       const l = langName(a.lang);
       return opt(l || a.title || `Track ${i + 1}`, a.index === a0, closing(() => { if (a.index !== a0) soundTo(a.index, a0); }), [l && a.title !== l && a.title, CH[a.ch] || `${a.ch} channels`].filter(Boolean).join(' · '));
-    })));
+    }), h('hr'), opt('Night sound', night(), () => { App.save({ night: App.settings.night = !night() }); amplify(level); audioPanel(); }, 'Evens out loud and quiet parts')));
   }
   function qualityPanel() {
     const { qualities } = now.info;
@@ -950,5 +954,5 @@ const Player = (() => {
   });
   api.on('minimized', () => { if (now && !sp.remote && App.settings.pauseMin && sp.src && sp.wantPlay) toggle(); });
   window.addEventListener('beforeunload', () => save());
-  return { restyle, setDock, full: () => mini(false), shrink: () => mini(true), play, stop, key, isFull, active: () => now, sp, video };
+  return { night: () => amplify(level), restyle, setDock, full: () => mini(false), shrink: () => mini(true), play, stop, key, isFull, active: () => now, sp, video };
 })();

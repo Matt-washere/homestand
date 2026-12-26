@@ -16,9 +16,6 @@ For Windows and Android TV. Bring your own playlist, your own add-ons, or both.
 > [!IMPORTANT]
 > **Homestand is a player. It doesn't come with anything to watch,** and can't help you find any. You add a playlist from a provider you're allowed to use, and any add-ons you choose.
 
-> [!NOTE]
-> The pictures show version 1.14, which is coming next. Features marked **1.14** arrive with it.
-
 ## Movies and shows
 
 | | |
@@ -33,13 +30,13 @@ For Windows and Android TV. Bring your own playlist, your own add-ons, or both.
 - **Watch orders** for Star Wars, Marvel, Dune and 37 more
 - **More from** any genre, actor or director
 - **Trailers while you browse,** if you want them
-- **Streaming services:** see what's new on Netflix, Disney+, Max and more (**1.14**)
+- **Streaming services:** see what's new on Netflix, Disney+, Max and more
 
 ## Anime
 
 - **Its own tab,** next to Movies and TV Shows
-- **Filler and recap episodes are marked,** so you can skip them (**1.14**)
-- **Skip intro, ending and recap,** with timings made for anime (**1.14**)
+- **Filler and recap episodes are marked,** so you can skip them
+- **Skip intro, ending and recap,** with timings made for anime
 - **Subtitles when you need them:** on for Japanese audio, off for a dub
 - **Dubbed trailers first,** when there is one
 
@@ -66,7 +63,7 @@ For Windows and Android TV. Bring your own playlist, your own add-ons, or both.
 - **Preview pictures** on the position bar
 - **Plays nearly everything,** up to 4K, with HDR that looks right on any screen
 - **Audio tracks, quality, speed,** picture fit, and volume up to 200%
-- **Sleep timer,** and **night sound** that evens out loud and quiet parts (**1.14**)
+- **Sleep timer,** and **night sound** that evens out loud and quiet parts
 
 ## Watch more than one thing
 

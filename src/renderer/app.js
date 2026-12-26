@@ -430,8 +430,10 @@ const App = (() => {
       const lists = await Promise.all(plan.map(([, x]) => call('list', { sort: hot, ...x, limit: 24 })));
       if (page !== 'vod' || f.kind !== 'board') return;
       const top = body.scrollTop;
+      const svc = S.settings.fetchInfo !== false && await Services.row();
+      if (page !== 'vod' || f.kind !== 'board') return;
       banner = banner || (hot === 'hot' ? hero(mix(lists[0].items, lists[1].items, 4, 7)) : null);
-      body.replaceChildren(h('div.board', null, banner, row('Continue watching', lib.next.map((p) => contCard(p, board))),
+      body.replaceChildren(h('div.board', null, banner, row('Continue watching', lib.next.map((p) => contCard(p, board))), svc,
         plan.flatMap(([t, x], i) => [i === 2 && row('Upcoming shows', lib.later.map((p) => contCard(p, board, true))), row(t, lists[i].items.map(posterCard1), () => { Object.assign(f, { genre: '', year: '', min: '', cat: '', sort: '' }, x); load(); })])));
       body.scrollTop = top;
     };
@@ -612,7 +614,8 @@ const App = (() => {
         for (const b of seg.children) { b.classList.toggle('on', b === e.currentTarget); b.setAttribute('aria-pressed', String(b === e.currentTarget)); }
         paint();
       } }, t)));
-      const kind = h('select.kind', { 'aria-label': 'Show only', onchange: (e) => { only = e.target.value; remember('mylist', only); paint(); } });
+      const kind = h('div.kinds', { role: 'group', 'aria-label': 'Show only' });
+      const kindB = ([k, t]) => h('button', { value: k, onclick: () => { if (only === k) return; only = k; remember('mylist', k); paint(); } }, t);
       const every = h('button.btn', { onclick: () => go('orders') }, 'See all');
       const folder = h('button.btn', { title: 'Where new downloads are kept', onclick: async () => { const p = await call('download:folder', { choose: true }); toast(`New downloads go to ${p}`); } }, 'Change folder');
       const againB = h('button.round.again', { title: 'Look for finished titles, and for new seasons, now', 'aria-label': 'Refresh', onclick: async () => {
@@ -638,9 +641,9 @@ const App = (() => {
         more?.disconnect();
         if (savedOn) { down.show(savedList); return; }
         if (!here) { grid.replaceChildren(...orders.map((c) => Orders.card(c))); return; }
-        const kinds = [['', 'Everything'], ['series', 'TV shows'], ['movie', 'Movies'], (here.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked']].filter(Boolean);
-        kind.replaceChildren(...kinds.map(([k, t]) => h('option', { value: k, selected: k === only }, t)));
-        kind.classList.toggle('set1', !!only);
+        const kinds = [['', 'All'], ['series', 'TV shows'], ['movie', 'Movies'], (here.some((q) => q.anime) || only === 'anime') && ['anime', 'Anime'], (d.liked.length > 0 || only === 'liked') && ['liked', 'Liked']].filter(Boolean);
+        if (kinds.map((x) => x[0]).join() !== [...kind.children].map((b) => b.value).join()) kind.replaceChildren(...kinds.map(kindB)); // otherwise the same buttons stay, with the remote's highlight on them
+        for (const b of kind.children) { b.classList.toggle('on', b.value === only); b.setAttribute('aria-pressed', String(b.value === only)); }
         const list = only === 'liked' ? d.liked.filter((x) => (!TV && !shelf) || here.some((y) => y.id === x.id)) : here.filter((x) => !only || (only === 'anime' ? x.anime : x.kind === only && !x.anime));
         // Shows with new episodes float to the top.
         if (!shelf) list.sort((a, b) => (b.fresh || 0) - (a.fresh || 0));
@@ -1204,10 +1207,11 @@ const App = (() => {
   }
 
   const Addons = makeAddons({
-    view, call, go, finder, Profiles, Orders: () => Orders, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, heroIs, recCard, mix, extra: () => Now?.pickButton(),
+    view, call, go, finder, Profiles, Orders: () => Orders, Services: () => Services, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, heroIs, recCard, mix, extra: () => Now?.pickButton(),
     state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
   });
   const More = makeMore({ view, Addons: () => Addons, posterCard: posterCard1, tagged, details: (...a) => details(...a), onLeave: (f) => cleanup.push(f) });
+  const Services = makeServices({ More, row, hero, peek, posterCard: posterCard1 });
   const Orders = makeOrders({ view, call, go, watch, Addons: () => Addons, details: (...a) => details(...a), page: () => page, setRefresh: (f) => { refreshPage = f; } });
   const Title = makeTitle({
     view, call, go, Addons, More, playMovie, playEpisode, episode, epLabel, upTo,

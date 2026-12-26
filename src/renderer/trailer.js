@@ -161,7 +161,7 @@ const Preview = (() => {
   const tell = (m) => frame?.contentWindow?.postMessage(JSON.stringify(m), '*');
   const send = (func, ...args) => tell({ event: 'command', func, args });
   // Not while another window is being used, or this one is minimized. (A TV has only the one.)
-  const inUse = () => TV || document.hasFocus();
+  const inUse = () => !Sleep.over && (TV || document.hasFocus()); // and not to someone the sleep timer has just turned things off for
   let last = null;     // what it was asked to play, for when the viewer comes back
   let left = false;    // stopped, or not started, because they were away
   const may = () => {

@@ -175,7 +175,9 @@ const makeAddons = (x) => {
       const rows = cats.filter((c) => c.board);
       const slots = rows.map(() => h('div'));
       const inOrder = h('div');
-      body.replaceChildren(h('div.board', null, top, cont, slots.slice(0, 2), later, inOrder, slots.slice(2)));
+      const svc = h('div');
+      x.Services().row().then((r) => { if (r && !gone()) svc.replaceChildren(r); });
+      body.replaceChildren(h('div.board', null, top, cont, svc, slots.slice(0, 2), later, inOrder, slots.slice(2)));
       api.call('orders').then((l) => { if (!gone()) inOrder.replaceChildren(x.row('Watch in order', l.slice(0, 14).map((c) => x.Orders().card(c)), () => go('orders')) || ''); }).catch(() => {});
       let asked = 0;
       const history = async () => {

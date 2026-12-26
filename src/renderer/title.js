@@ -92,21 +92,25 @@ const makeTitle = (x) => {
     if (!box.isConnected) return;
     const split = (v) => String(v || '').split(',').map((s) => s.trim()).filter(Boolean);
     const genres = d.genres?.length ? d.genres : split(d.genre);
-    const pills = (label, names, click) => names.length > 0 && h('div.pills', null, h('h4', null, label), names.map((n) => (click?.(n) ? h('button.pill', { title: `More with ${n}`, onclick: click(n) }, n) : h('span.pill', null, n))));
+    // Names in running text. One that leads to more like it can be pressed.
+    const names = (list, click, gap) => list.flatMap((n, i) => [i > 0 && gap, click(n) ? h('button.nm', { title: `More with ${n}`, onclick: click(n) }, n) : n]).filter(Boolean);
+    const credit = (label, list) => list.length > 0 && h('p.credit', null, label + ' ', names(list, (n) => who(n), ', '));
     const who = (n) => More.people(d) && (() => More.person({ kind, id }, n));
+    let fill = {}; // which episodes are filler or a recap, for anime
     const text = h('div.dtext');
     const paint = () => {
       const e = on >= 0 ? eps[on] : null;
       const p = e && P[e.id];
       const mp = kind === 'movie' && P[id];
-      const facts = e ? [`S${e.s} E${e.e}`, e.at && day(e.at), d.runtime && `${d.runtime} min`, part(p) && left(p)]
+      const facts = e ? [`S${e.s} E${e.e}`, e.at && day(e.at), d.runtime && `${d.runtime} min`, FILLER[fill[e.id]], part(p) && left(p)]
         : [d.runtime && `${d.runtime} min`, d.year, d.rating && `★ ${(+d.rating).toFixed(1)}`, part(mp) && left(mp)];
       text.replaceChildren(...[
         e?.logo && art(e.logo, '', 'estill' + (p?.done || part(p) ? '' : '.fresh')),
         e && h('h2.etitle', null, e.title || `Episode ${e.e}`),
-        h('p.facts', null, facts.filter(Boolean).map((f) => h('span', null, f))),
+        h('p.facts', null, facts.filter(Boolean).map((f) => h('span', null, f)),
+          !e && genres.length > 0 && h('span.kindof', null, names(genres, (n) => known[n] && (() => More.genre({ kind, id }, n, known[n])), ' · '))),
         (e ? e.plot : d.plot) && h('p.plot', null, e ? e.plot : d.plot),
-        ...(e ? [] : [pills('Genres', genres, (n) => known[n] && (() => More.genre({ kind, id }, n, known[n]))), pills('Cast', split(d.cast), who), pills('Director', split(d.director), who)]),
+        !e && credit('Starring', split(d.cast)), !e && credit('Directed by', split(d.director)),
         actions(e || (kind === 'movie' ? undefined : null))
       ].filter(Boolean));
     };
@@ -141,7 +145,7 @@ const makeTitle = (x) => {
         const p = P[e.id];
         return h('div.eprow' + (i === at ? '.cur' : ''), null, h('button.ep' + (p?.done ? '.seen' : ''), { title: e.plot || null, onclick: () => (d.addon ? askSource(i) : playEpisode(d, i, part(p) ? p.pos : 0)) },
           h('div.ethumb' + (p ? '' : '.fresh'), null, art(e.logo, String(e.e), 'eimg'), p && h('div.pbar', null, h('i', { style: `width:${Math.min(100, p.pos / p.dur * 100)}%` }))),
-          h('div.etext', null, h('b', null, `${epQ ? `S${e.s} · ` : ''}${e.e}. ${e.title || 'Episode ' + e.e}`), e.soon || e.tba ? h('p', null, e.tba ? 'No release date yet' : `Comes out ${day(e.soon)}`) : e.plot && h('p', null, e.plot))),
+          h('div.etext', null, h('b', null, `${epQ ? `S${e.s} · ` : ''}${e.e}. ${e.title || 'Episode ' + e.e}`), fillerTag(fill[e.id]), e.soon || e.tba ? h('p', null, e.tba ? 'No release date yet' : `Comes out ${day(e.soon)}`) : e.plot && h('p', null, e.plot))),
         h('button.tick' + (p?.done ? '.on' : ''), { title: p?.done ? 'Mark unwatched' : 'Mark watched', 'aria-label': `${p?.done ? 'Mark unwatched' : 'Mark watched'}: ${epLabel(e)}`, onclick: () => setWatched([e], !p?.done) }, icon('check', 14)));
       }) : [h('div.empty', null, 'No episodes match.')]));
       list.scrollTop = keep;
@@ -160,6 +164,7 @@ const makeTitle = (x) => {
     ].filter(Boolean));
     Preview.on(clip, { id, kind });
     if (eps.length) {
+      api.call('fillers', id).then((f) => { if (!box.isConnected || !Object.keys(f).length) return; fill = f; drawEps(); if (on >= 0) paint(); }).catch(() => {});
       drawEps();
       if (scroll != null) list.scrollTop = scroll; else { const c = list.querySelector('.cur'); if (c) list.scrollTop = c.offsetTop - list.offsetTop - (list.clientHeight - c.offsetHeight) / 2; } // scrollIntoView would nudge the whole page as well
     }

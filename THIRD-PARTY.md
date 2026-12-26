@@ -8,7 +8,7 @@
 
 **Plus Jakarta Sans.** The [SIL Open Font License 1.1](src/renderer/fonts/LICENSE.txt).
 
-**Player icons.** Some come from [stremio-icons](https://github.com/Stremio/stremio-icons), under the MIT License. Homestand isn't affiliated with or endorsed by Stremio.
+**TV menu icons.** The ones in the Android TV app come from [stremio-icons](https://github.com/Stremio/stremio-icons), under the MIT License. Homestand isn't affiliated with or endorsed by Stremio.
 
 > Copyright (c) Smart Code Ltd.
 >
@@ -21,3 +21,7 @@
 **IMDb.** Information courtesy of IMDb (https://www.imdb.com). Used with permission. Homestand downloads IMDb's [non-commercial datasets](https://developer.imdb.com/non-commercial-datasets/) directly to your PC, for personal and non-commercial use only. None of that data is included in this project.
 
 **Cinemeta, Metahub, ESPN and epgshare01.** Descriptions, artwork, scores and some TV listings are fetched while you use the app and belong to their owners. Homestand isn't affiliated with or endorsed by any of them.
+
+**Streaming service logos.** From Wikimedia Commons. They are trademarks of their owners and only show which service a page is about. Homestand isn't affiliated with or endorsed by any of them.
+
+**JustWatch, AniSkip, Tenrai and Fribb's anime-lists.** What each service has, skip timings, filler labels and anime numbers are fetched while you use the app and belong to their owners.

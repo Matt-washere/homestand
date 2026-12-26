@@ -54,6 +54,7 @@ const ICONS = {
   keys: 'M3 6h18v12H3zM6.500 9.500h.1M10 9.500h.1M14 9.500h.1M17.500 9.500h.1M7.500 14.500h9',
   search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
+  moon: 'M20 14.500A8.500 8.500 0 0 1 9.500 4 8.500 8.500 0 1 0 20 14.500z',
   play: 'M7 4l13 8-13 8z',
   pause: 'M8 5v14M16 5v14',
   back10: 'M4 5v5h5M4.5 10a8 8 0 1 1-.5 5',
@@ -224,6 +225,10 @@ class VirtualGrid {
     }
   }
 }
+
+// Anime episodes that aren't part of the story.
+const FILLER = { filler: 'Filler', recap: 'Recap' };
+const fillerTag = (k) => FILLER[k] && h('span.filler.' + k, { title: k === 'filler' ? 'Not from the original manga, so it can be skipped' : 'Mostly goes over earlier episodes' }, FILLER[k]);
 
 // The file's own subtitles to use for the first of these languages it has: all the dialogue, rather than only signs and songs.
 function ownSub(subs, names, images) {

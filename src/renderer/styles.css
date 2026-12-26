@@ -288,6 +288,9 @@ video::cue { background: #000000a6; font: 600 1em 'Segoe UI', sans-serif; }
 .ptop { top: 0; display: flex; align-items: center; gap: 12px; padding: 14px 170px 50px 16px; background: linear-gradient(#000000c4, #0000); }
 .pdrag { position: absolute; inset: 0 0 auto 0; height: 34px; -webkit-app-region: drag; }
 .fs .pdrag { display: none; }
+/* Windows takes every press on a part that drags the window, even one hidden under the player: the sidebar's was under Play. */
+.watching :is(.brand, .dragwin), .watching #view::before { -webkit-app-region: no-drag; }
+#player :is(.controls, .pmenu, .drawer, .upnext, .skipb, .perr) { -webkit-app-region: no-drag; }
 .ptop > :not(.pdrag) { position: relative; }
 .ptop button { -webkit-app-region: no-drag; }
 .ptext { min-width: 0; }
@@ -656,8 +659,8 @@ textarea { width: 100%; resize: vertical; font: inherit; color: inherit; padding
 .blurnew .fresh img { filter: blur(16px); }
 .blurnew .fresh { overflow: hidden; }
 .dinfo .acts { gap: 12px; }
-.btn.gogreen { background: #1c9d56; color: #fff; }
-.btn.gogreen:hover { background: #22b365; }
+.btn.gogreen { background: #3d7bff; color: #fff; }
+.btn.gogreen:hover { background: #5a90ff; }
 .dinfo .acts .btn { padding: 8px 24px; gap: 10px; }
 .left { padding-left: 12px; margin-left: 2px; border-left: 1px solid #ffffff59; font-weight: 500; opacity: .9; }
 .actg { display: flex; border-radius: 99px; background: #ffffff1c; padding: 0 4px; }
@@ -928,8 +931,11 @@ button.pill:focus-visible { background: #ffffff3b; }
 .ocard .cimg { position: relative; }
 .lib .bar1 { gap: 14px; }
 .lib .seg { margin-left: 14px; }
-.lib .kind { flex: none; appearance: none; padding-right: 42px; font-weight: 600; background: #ffffff12 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23c3c8dc' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 16px center / 14px; }
-.lib .kind.set1 { background-color: #4f8dff26; }
+.lib .bar1 { flex-wrap: wrap; }
+.lib .kinds { display: flex; gap: 2px; margin-left: auto; }
+.lib .kinds button { padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; color: var(--dim); white-space: nowrap; }
+.lib .kinds button:hover { color: var(--text); }
+.lib .kinds .on { background: #4f8dff2e; color: #cfe0ff; }
 .lib .again { width: 42px; height: 42px; flex: none; }
 .lib .again.busy .i { animation: spin 1s linear infinite; }
 .lib .empty .btn { margin-top: 18px; }
@@ -968,3 +974,69 @@ dialog.who h1 { font-size: 38px; margin: 0; }
 .whob span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .whob:hover, .whob:focus-visible, .whob:focus { background: #ffffff1c; color: #fff; outline: 3px solid #fff; }
 .btn.danger { background: #c2362b; color: #fff; }
+
+/* ---- streaming services ---- */
+.svc-netflix { --a: #d40813; --b: #3b0104; }
+.svc-disney { --a: #0d7387; --b: #03212f; }
+.svc-max { --a: #6a35d8; --b: #1a0c49; }
+.svc-hulu { --a: #12a862; --b: #04321e; }
+.svc-prime { --a: #1a8cff; --b: #082c6b; }
+.svc-apple { --a: #6b6e78; --b: #17181d; }
+.svc-paramount { --a: #0a62f5; --b: #02195a; }
+.svc-peacock { --a: #c98704; --b: #5a1f86; }
+.svc-crunchyroll { --a: #f47521; --b: #7a2a00; }
+.svctile { width: 226px; aspect-ratio: 2; flex: none; display: grid; place-items: center; border-radius: 14px; background: linear-gradient(140deg, var(--a), var(--b)); transition: transform .24s cubic-bezier(.2, 1.5, .4, 1), box-shadow .2s; }
+.svctile img { width: 66%; height: 46%; object-fit: contain; }
+.svctile:hover, .svctile:focus-visible { transform: scale(1.06); outline: 3px solid #fff; outline-offset: 0; box-shadow: 0 14px 34px #000a; z-index: 2; }
+.svcpage { background: linear-gradient(#0c0d1873, #0c0d18 88vh), linear-gradient(var(--a), var(--b) 60vh); }
+.svcpage:has(.hero) > .gpane { position: relative; padding: 0; }
+.svcpage:has(.hero) .bar1 { position: absolute; z-index: 5; inset: 0 14px auto 0; padding: 34px 24px 40px; background: linear-gradient(#0a0b12b3, #0a0b1200); pointer-events: none; }
+.svcpage:has(.hero) .bar1 > * { pointer-events: auto; }
+.svcpage:has(.hero) .board .hero { margin-top: -2px; }
+.svcpage .bar1 .dim { color: #ffffffb8; }
+.svcmark img { display: block; height: 34px; width: auto; max-width: 200px; object-fit: contain; }
+.light .svctile { transition: none; }
+@media (prefers-reduced-motion: reduce) { .svctile { transition: none; } }
+/* Anime episodes outside the story */
+.filler { display: inline-block; margin: 3px 0 1px; padding: 1px 9px; border-radius: 99px; font-size: 11px; font-weight: 700; background: #ffb3472e; color: #ffc672; }
+.filler.recap { background: #7fa8ff2b; color: #a9c4ff; }
+.plist hr { width: 100%; border: 0; border-top: 1px solid #ffffff1f; margin: 6px 0; flex: none; }
+
+/* ===== a title's page: everything about it in one block at the bottom left, beside bright artwork ===== */
+.shade { background: linear-gradient(90deg, #0b0c16f2 0%, #0b0c169e 34%, #0b0c1600 64%), linear-gradient(#0b0c1600 58%, #0b0c16b8); }
+.dhead { margin: auto 0 0; }
+.dhead .tart { max-width: 400px; max-height: 180px; }
+.dinfo { gap: 20px; }
+.dtext { margin: 0; padding-top: 0; }
+.facts { flex-wrap: wrap; row-gap: 6px; }
+.kindof, .credit { color: #c3c8d9; font-weight: 500; }
+.credit { margin: 0; font-size: 15px; }
+.credit + .credit { margin-top: -10px; }
+.nm { padding: 0; color: inherit; font: inherit; border-radius: 4px; }
+.nm:hover, .nm:focus-visible { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.dinfo .acts .btn, .actg { border-radius: 14px; }
+.act { border-radius: 12px; }
+.dside { width: 446px; margin: 30px 24px 24px 0; }
+.ethumb { width: 140px; }
+.ep { padding: 6px 8px; }
+.details:has(.dside) > .tctl { right: 494px; }
+@media (max-width: 1150px) { .dside { width: 350px; } .ethumb { width: 104px; } .details:has(.dside) > .tctl { right: 398px; } }
+@media (max-height: 820px) { .dhead .tart { max-height: 110px; max-width: 300px; } .estill { width: 180px; } .dinfo, .dtext { gap: 14px; } }
+
+/* ===== settings: an open list with thin lines between, and no boxes ===== */
+.settings2 { gap: 40px; }
+.sside { width: 246px; padding-right: 18px; border-right: 1px solid #ffffff12; }
+.snav { position: relative; border-radius: 10px; }
+.snav.on { background: none; }
+.snav.on::before { content: ''; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px; border-radius: 2px; background: var(--blue); }
+.snav.on .i { color: var(--blue); }
+.sbody > * { max-width: 860px; }
+.sgroup h2 { margin: 34px 0 6px; font-size: 18px; }
+.scard { border-radius: 0; background: none; overflow: visible; }
+.sbody .set, .sgroup .set.addon { margin: 0; padding: 17px 0; border-radius: 0; background: none; }
+.sbody .set + .set, .scard > .set + .set { border-top: 1px solid #ffffff17; }
+.sbody .addform { padding: 17px 0; border-radius: 0; background: none; border-top: 1px solid #ffffff17; }
+.subprev { height: 190px; margin: 8px 0; border-radius: 14px; }
+.sbody select, .sbody .set .btn:not(.primary) { border-radius: 10px; background-color: #1c2142; }
+.sbody select:hover, .sbody .set .btn:not(.primary):hover { background-color: #272e59; }
+@media (max-width: 1150px) { .sside { width: 200px; padding-right: 12px; } .settings2 { gap: 24px; } }

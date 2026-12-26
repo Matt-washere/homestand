@@ -727,3 +727,34 @@ test('an update lists what every skipped version brought, newest first', () => {
   const got = update.between(l, '1.10.0', '1.12.0'); assert.deepEqual(got.map((x) => x.version), ['1.12.0', '1.11.0']); assert.deepEqual(got[1].notes, ['Second thing', 'Linked thing']); assert.ok(got[0].notes[0].length > 250, 'not cut short');
   assert.deepEqual(update.between(null, '1.10.0', '1.12.0'), []); assert.deepEqual(update.between([rel('1.11.0', 'no list')], '1.10.0', '1.12.0'), []);
 });
+
+// ---- anime, skipping and streaming services ----
+const anime = require('../src/main/anime'); const skips = require('../src/main/skips'); const services = require('../src/main/services');
+test('the anime list is read in pieces of any size', () => {
+  const src = '[{"imdb_id":["tt1"],"mal_id":5,"type":"TV","t":"a \\"}{ b","season":{"tvdb":2},"episode_offset":{"tvdb":12}},\n{"mal_id":6,"type":"TV","imdb_id":["tt1"]},{"mal_id":7,"type":"MOVIE","imdb_id":["tt1"]},{"mal_id":8,"type":"SPECIAL","imdb_id":["tt1"],"season":{"tvdb":0}}]';
+  for (const n of [1, 3, 7, 1000]) { const map = {}; const read = anime.reader((x) => anime.keep(map, x)); for (let i = 0; i < src.length; i += n) read(src.slice(i, i + n)); assert.deepEqual(map, { tt1: [[5, 2, 12], [6, null, 0]] }, `${n} at a time`); }
+});
+test('episodes are found on MyAnimeList by season and offset, or counted through', () => {
+  const l = [[1, 1, 0], [2, 2, 0], [3, 2, 12]];
+  assert.deepEqual(anime.place(l, [], 2, 12), { mal: 2, n: 12 }); assert.deepEqual(anime.place(l, [], 2, 13), { mal: 3, n: 1 }); assert.equal(anime.place(l, [], 0, 1), null); assert.equal(anime.place(l, [], 3, 1), null);
+  const eps = [{ s: 1, e: 1 }, { s: 1, e: 2 }, { s: 2, e: 1 }, { s: 0, e: 1 }];
+  assert.deepEqual(anime.place([[9, null, 0]], eps, 2, 1), { mal: 9, n: 3 }); assert.equal(anime.place([[9, null, 0], [8, null, 0]], eps, 2, 1), null);
+});
+test('filler marks need the dates to agree', () => {
+  const day = 86400e3; const eps = [[1, 100, ''], [2, 107, 'filler'], [3, 114, 'recap']];
+  assert.equal(anime.markOf(eps, 2, 107 * day), 'filler'); assert.equal(anime.markOf(eps, 2, 0), 'filler'); assert.equal(anime.markOf(eps, 2, 114 * day), 'recap'); assert.equal(anime.markOf(eps, 2, 400 * day), '');
+});
+test('anime timings: exact copies win, and an ending with more after it is skipped, not taken as the end', () => {
+  const r = (skipType, s, e, len) => ({ skipType, interval: { startTime: s, endTime: e }, episodeLength: len });
+  const p = anime.parts({ found: true, results: [r('op', 60, 150, 1420), r('op', 10, 100, 1300), r('ed', 1300, 1390, 1420)] }, 1420);
+  assert.deepEqual(p.intro, { s: 60, e: 150, sure: true }); assert.ok(p.ending && !p.outro);
+  assert.ok(anime.parts({ found: true, results: [r('ed', 1325, 1415, 1420)] }, 1420).outro); assert.deepEqual(anime.parts(null, 1420), {});
+  const db = { intro: { s: 1, e: 90 }, outro: { s: 1300, e: 1420 } };
+  const m = skips.merged({}, db, p); assert.equal(m.intro.s, 60); assert.ok(!m.outro && m.ending); assert.equal(skips.merged({ intro: { s: 5, e: 9 } }, db, p).intro.s, 5);
+  assert.equal(skips.merged({}, db, { intro: { s: 60, e: 150, sure: false } }).intro.s, 1); assert.equal(skips.shifted(m, 5).intro.s, 60); assert.equal(skips.shifted(db, 5).intro.s, 6);
+});
+test('a service page shows each title once', () => {
+  const n = (id, title, year = 2020) => ({ objectType: 'MOVIE', content: { title, originalReleaseYear: year, externalIds: { imdbId: id } } });
+  assert.deepEqual(services.cards([n('tt1', 'A'), n('tt1', 'A'), n('tt2', 'a'), n(null, 'B'), n('tt3', 'A', 2021)]).map((c) => c.name + c.year), ['A2020', 'A2021']);
+  assert.deepEqual(services.once([{ items: [{ id: 1 }, { id: 2 }] }, { items: [{ id: 2 }, { id: 3 }] }]).map((r) => r.items.map((c) => c.id)), [[1, 2], [3]]);
+});

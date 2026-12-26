@@ -10,9 +10,9 @@ const makeMore = (x) => {
   const top = () => { if (trail.some((t) => t.el && !t.el.isConnected)) clear(); return trail[trail.length - 1]; };
   function clear() { for (const t of trail) if (t.el) { t.end(); t.el.remove(); } trail = []; }
   // A title is opening: put the list away.
-  function behind() { const t = top(); if (t?.el) t.el.className = 'more behind'; }
+  function behind() { const t = top(); if (t?.el) t.el.className = t.cls + ' behind'; }
   // A title was closed. True when it had been opened from a list, which is showing again.
-  function returned() { const t = top(); if (!t?.el) return false; t.el.className = 'details more'; view.classList.add('under'); return true; }
+  function returned() { const t = top(); if (!t?.el) return false; t.el.className = 'details ' + t.cls; view.classList.add('under'); return true; }
 
   // Which genres can be listed, for movies and for shows: { Comedy: { movie: fetch, series: fetch } }
   async function genres() {
@@ -26,27 +26,16 @@ const makeMore = (x) => {
     }
     return out;
   }
-  const NAME = { all: 'All', movie: 'Movies', series: 'TV Shows' };
+  const NAME = { new: 'New', all: 'All', movie: 'Movies', series: 'TV Shows' };
 
   // from: the title's { kind, id }. lists: { all?, movie?, series? }, each (offset, limit) => { total, items }.
   function open(from, title, sub, lists, first, empty) {
-    top();
-    trail.push(from);
     let g = null;
     let now = lists[first] ? first : Object.keys(lists)[0];
     const body = h('div.vscroll');
     const seg = h('div.seg', { role: 'group', 'aria-label': 'Show' });
     const line = h('p.dim', null, sub);
-    const back = () => {
-      const t = top();
-      if (t !== me) return;
-      trail.pop();
-      me.end();
-      me.el.remove();
-      view.classList.remove('under');
-      const was = trail.pop();
-      if (was) x.details(was.kind, was.id);
-    };
+    const back = () => el.goBack();
     const draw = () => {
       const kinds = Object.keys(lists);
       seg.hidden = kinds.length < 2;
@@ -59,15 +48,29 @@ const makeMore = (x) => {
       h('header.bar1', null, !TV && h('button.btn.backb', { onclick: back }, icon('left', 16), 'Back'), h('div.mhead', null, h('h1', null, title), line), seg), body));
     // Posters on the TV carry no names, so the highlighted one's is shown under the heading.
     if (TV) el.addEventListener('focusin', (e) => { const it = e.target.closest('.poster')?.about?.it; line.textContent = it ? [it.name, it.year, it.kind === 'series' && 'TV show'].filter(Boolean).join(' · ') : sub; });
-    const me = { el, end: () => g?.destroy() };
-    el.goBack = back;
+    put(from, el, () => g?.destroy());
+    draw();
+  }
+  // Shows a page of titles over what's there. from: the title it was opened from, or null when it wasn't one.
+  function put(from, el, end) {
+    behind(); // a list this was opened from
+    trail.push(from || {});
+    const me = { el, end, cls: el.className.replace(/^details /, '') };
+    el.goBack = () => {
+      if (top() !== me) return;
+      trail.pop();
+      me.end();
+      me.el.remove();
+      view.classList.remove('under');
+      const was = trail.pop();
+      if (was?.id) x.details(was.kind, was.id); else returned();
+    };
     Preview.off(true);
     document.querySelector('.details')?.remove();
     trail.push(me);
     view.append(el);
     view.classList.add('under');
     x.onLeave(clear);
-    draw();
   }
 
   const genre = (from, name, lists) => open(from, name, '', lists, from.kind, 'Nothing found in this genre.');
@@ -79,5 +82,5 @@ const makeMore = (x) => {
   }
   // Playlist titles are only looked up online when that's allowed in Settings.
   const people = (d) => d.addon || App.settings?.fetchInfo !== false;
-  return { genres, genre, person, people, behind, returned, clear };
+  return { open, put, genres, genre, person, people, behind, returned, clear };
 };

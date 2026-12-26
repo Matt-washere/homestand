@@ -23,6 +23,8 @@ const catalog = require('./catalog');
 const info = require('./info');
 const dubs = require('./dubs');
 const people = require('./people');
+const anime = require('./anime');
+const services = require('./services');
 const sports = require('./sports');
 const media = require('./media');
 const addons = require('./addons');
@@ -74,6 +76,23 @@ async function trailersOf(id, kind) {
   const { ids, anime } = await (vod.mine(id) ? vod.trailersFor(id) : info.trailers(kind, id)).catch(() => ({ ids: [] }));
   return (anime && store.load().trailerDub !== false ? await dubs.first(ids) : ids).slice(0, 5);
 }
+// A show as { imdb, anime, eps }, or null when nothing is known about it.
+const showOf = (id) => (vod.mine(id) ? vod.show(id) : info.show(id)).catch(() => null);
+// Which episodes are filler or a recap: { episode id: 'filler' | 'recap' }. Only for anime.
+async function fillers(id) {
+  if (store.load().fillers === false) return {};
+  const d = await showOf(id);
+  if (!d || !d.anime) return {};
+  const own = vod.mine(id) ? d.eps : (await epsOf(id) || []).map((e) => ({ ...e, at: (d.eps.find((x) => x.s === e.s && x.e === e.e) || {}).at || 0 }));
+  return anime.marks({ imdb: d.imdb, eps: own });
+}
+// Where an anime episode's opening, ending and recap are, from AniSkip. Never holds the others up for long.
+const animeParts = ({ what, ref }, duration) => Promise.race([
+  (async () => {
+    const [, s, e] = String((what && what.id) || '').split(':');
+    const d = what && what.type === 'series' && +s > 0 && +e > 0 && ref.show ? await showOf(ref.show) : null;
+    return d && d.anime ? anime.skip({ imdb: d.imdb, s: +s, e: +e, eps: d.eps, duration }) : {};
+  })().catch(() => ({})), new Promise((ok) => setTimeout(ok, 6000, {}))]);
 // Someone who hasn't chosen where movies come from has now.
 const serverAdded = async (added) => { if (!store.load().vodMode) await handlers['vod:mode']('addons'); return { ...boot(), added }; };
 const viaAddons = () => store.load().vodMode === 'addons';
@@ -295,6 +314,15 @@ const handlers = {
     d.progress = Object.fromEntries([id, ...(d.eps || []).map((e) => e.id)].filter((k) => pr[k]).map((k) => [k, pr[k]]));
     return d;
   },
+  fillers: (id) => fillers(String(id)).catch(() => ({})),
+  // The streaming services, what's on one of them, and all it has of one kind.
+  services: () => services.all(),
+  service: async (id) => {
+    const p = await services.page(String(id));
+    // From a playlist, only what's in it.
+    return viaAddons() ? p : { ...p, rows: p.rows.map((r) => ({ ...r, more: '', items: info.inPlaylist(r.items.map((c, at) => ({ imdb: vod.split(c.id).id, name: c.name, year: +c.year || 0, kind: c.kind, at }))) })).filter((r) => r.items.length > 2) };
+  },
+  'service:list': (q) => services.list(q),
   schedule: async ({ id }) => schedule.find(await (vod.mine(id) ? vod.show(id) : info.show(id))),
   home,
   // Artwork and blurb for the banner. Unlike opening a title, this doesn't count as having seen it.
@@ -404,7 +432,10 @@ const handlers = {
   // { sid, chapters, duration } -> { intro, recap, outro }, each { s, e } in seconds when known
   skips: async ({ sid, chapters, duration, quiet }) => {
     if (!playing || playing.sid !== sid) return {};
-    const parts = await skips.find({ what: playing.what, chapters, duration, online: store.load().skipLookup !== false });
+    const online = store.load().skipLookup !== false;
+    const [found, ani] = await Promise.all([skips.find({ what: playing.what, chapters, duration, online }), online ? animeParts(playing, duration) : {}]);
+    if (!playing || playing.sid !== sid) return {};
+    const parts = skips.merged(skips.fromChapters(chapters, duration), found, ani);
     if (chapters && chapters.length && parts.intro && skips.fromChapters(chapters, duration).intro) return parts; // the file's own chapters are already right for it
     const by = (store.getState().introShift || {})[shiftKey()] || 0;
     const ear = heard.known(sid); // recognised by its sound: right for this very file
@@ -687,9 +718,32 @@ function createWindow() {
 }
 
 // In full screen, Windows can show the video directly and drop the page on top of it, so the controls
-// vanish while still being clickable. Without video overlays that can't happen. (Turning direct composition
-// off altogether also avoids it, but then only about half of a 60 fps stream's pictures reach the screen.)
+// vanish while still being clickable. Without video overlays that can't happen.
 app.commandLine.appendSwitch('disable-direct-composition-video-overlays');
+// With screens of different speeds (say 240 Hz beside 60 Hz), Windows at times takes only about 85 pictures a second from the
+// window, unevenly: films lose one picture in ten and 60 fps one in four. Without direct composition all of them arrive.
+// HDR output needs it, so a screen in HDR keeps it. The screens can't be asked before the app is ready, so what they were is kept in a file.
+const screensFile = () => path.join(app.getPath('userData'), 'screens.json');
+const wasMixed = () => { try { return !!JSON.parse(fs.readFileSync(screensFile(), 'utf8')).mixed; } catch { return false; } };
+const mixedAtStart = wasMixed();
+if (mixedAtStart) app.commandLine.appendSwitch('disable-direct-composition');
+// Whether HDR output is on and Windows has a screen in HDR. If that can't be told, yes.
+function hdrInUse() {
+  if (!store.load().hdr) return false;
+  try {
+    const out = require('child_process').execFileSync('reg.exe', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\MonitorDataStore', '/s', '/v', 'HDREnabled'], { windowsHide: true, timeout: 3000, encoding: 'utf8' });
+    return !/HDREnabled/.test(out) || /HDREnabled\s+REG_DWORD\s+0x0*[1-9a-f]/i.test(out);
+  } catch { return true; }
+}
+// True if the app has to start again for this, which it does before there's a window.
+function screensChanged() {
+  if (process.platform !== 'win32') return false; // the TV app runs this file too
+  const hz = screen.getAllDisplays().map((d) => d.displayFrequency).filter((n) => n > 1);
+  const mixed = hz.length > 1 && Math.max(...hz) - Math.min(...hz) > 5 && !hdrInUse();
+  if (mixed === mixedAtStart) return false;
+  try { fs.writeFileSync(screensFile(), JSON.stringify({ mixed })); } catch { return false; }
+  return wasMixed() === mixed;
+}
 // Room to keep more of a film around the current moment, so skipping back and forth needs no new connection.
 app.commandLine.appendSwitch('mse-video-buffer-size-limit-mb', String(media.ROOM || 300));
 
@@ -719,6 +773,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
   app.whenReady().then(async () => {
+    if (screensChanged()) { app.relaunch(); app.exit(0); return; }
     // First, so what was watched elsewhere is there by the time the window is. Finished titles are looked for a little later.
     const began = Date.now();
     trakt.begin((d) => { send('trakt', d); if (d.synced && Date.now() - began > 20000) sweepSeen(); });

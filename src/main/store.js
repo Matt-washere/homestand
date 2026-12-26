@@ -36,6 +36,8 @@ const DEFAULTS = {
   backupLinks: true,     // put playlist logins and add-on links in backups
   guideBackup: true,     // fill holes in the provider's TV guide from a free US one
   skipLookup: true,      // ask IntroDB where an episode's intro and recap are
+  fillers: true,         // anime: say which episodes are filler or a recap (anime.js)
+  night: false,          // night sound: quiet parts louder, loud parts quieter
   updates: true,         // look for new versions by itself, and offer them
   liveRewind: true,      // PC: keep the last half hour of a live channel on disk, to pause and rewind it (rewind.js)
   sourceOrder: 'best',   // how an add-on's sources are listed: 'best' picture first, 'easy' to play first (rank.js), or 'addon', its own order

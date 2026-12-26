@@ -1,9 +1,10 @@
-Watch in order: search for something like Star Wars, Dune or Marvel, and a card shows how to watch all of it, films and shows, in story or release order. It ticks off what you’ve seen, and can stay in your Library, under Watch orders
-A tidier Library: one row with Saved, Watched, and your watch orders and downloads once you have any. TV shows, movies, anime and liked are in one list at the end
-Library: adding something you’ve finished leaves it under Watched, instead of moving it back to Saved
-Profiles: everyone gets their own Library, history, likes and Trakt. Add one in Settings, under Profiles and backup
-Your own Jellyfin or Plex server: its movies and shows get rows of their own, and it’s the first source for any title it holds. Connect it in Settings, under Movies and add-ons
-Preview pictures: point at the position bar to see that moment, for add-on sources and downloads
-When a source won’t open, a similar one is tried by itself, up to twice
-Updates: “Check for updates” lists everything you’d get, including versions you skipped. Settings, under About, can turn off the offers
-Fixed: a list could keep loading for ever after one failed request
+New look: the player's buttons sit in two small groups with new icons, a show's details are at the bottom left with the episodes beside them, and Settings is one simple list
+Streaming services in Movies & TV: open Netflix, Disney+, Max, Hulu, Prime Video, Apple TV, Paramount+, Peacock or Crunchyroll to see what's new and popular there
+Anime: filler and recap episodes are marked in the episode list
+Anime: Skip intro, Skip ending and Skip recap on many more shows
+Sleep timer: stops after 15 minutes to 2 hours, or when the episode ends
+Night sound: evens out loud and quiet parts, under Audio while watching
+Library: All, TV shows, Movies, Anime and Liked are small buttons on the right, one click each, instead of a list
+Preview pictures on the position bar: many more of them, and they appear much sooner in big 4K films
+Skipping back in a film with subtitles no longer gets stuck loading
+Smoother video on PCs with screens of different speeds, like 240 Hz beside 60 Hz

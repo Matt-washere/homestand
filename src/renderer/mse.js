@@ -398,6 +398,42 @@ class StreamPlayer {
     }
   }
 
+  // A short download, up to the picture at edge. With subtitles in it, ffmpeg reads on until the next line is spoken, which can
+  // be minutes away, before it says it's done. So this is over once the last picture is here, and a moment for its sound.
+  async stretch(url, edge, dead) {
+    const own = new AbortController();
+    const stop = () => own.abort();
+    this.ctl.signal.addEventListener('abort', stop, { once: true });
+    const parts = [];
+    let t;
+    try {
+      const res = await fetch(url, { signal: own.signal });
+      if (!res.ok) throw new Error('no second download');
+      const rd = res.body.getReader();
+      const cut = new Fragments();
+      let head = new Uint8Array(0);
+      let track = null;
+      let over = false;
+      const enough = new Promise((ok) => { own.signal.addEventListener('abort', () => { over = true; ok({ done: true }); }, { once: true }); });
+      for (;;) {
+        const { done, value } = await Promise.race([rd.read().catch((e) => { if (over) return { done: true }; throw e; }), enough]);
+        if (done || dead()) break;
+        parts.push(value);
+        let frags;
+        if (track) frags = cut.push(value);
+        else {
+          head = join([head, value]);
+          const n = initLength(head);
+          if (!n) continue;
+          track = pictureTrack(head.subarray(0, n));
+          if (!track) continue;
+          frags = cut.push(head.slice(n));
+        }
+        for (const f of frags) { const p = firstPicture(f, track); if (p && p.dts >= edge.dts - 0.2 && !t) t = setTimeout(stop, 300); }
+      }
+    } finally { clearTimeout(t); this.ctl?.signal.removeEventListener('abort', stop); own.abort(); }
+    return parts.length ? join(parts) : new Uint8Array(0);
+  }
   // Loads the stretch just before what's in the buffer, with a second short download, so stepping back is instant.
   async fill(to) {
     const s = this.src;
@@ -408,14 +444,13 @@ class StreamPlayer {
     const job = this.filling = { from: Math.max(0, to - BEHIND.step), to };
     try {
       const q = new URLSearchParams({ start: job.from, end: to, pts: edge.pts, dts: edge.dts, audio: this.audio, sub: this.wire(), quality: this.quality, sdr: this.sdr ? 1 : 0, tc: this.tc ? 1 : 0, hevc: HEVC_OK ? 1 : 0, n: gen, fill: 1 });
-      const res = await fetch(`${s.base}?${q}`, { signal: this.ctl.signal });
-      if (!res.ok) throw new Error('no second download');
-      const all = new Uint8Array(await res.arrayBuffer());
+      const all = await this.stretch(`${s.base}?${q}`, edge, dead);
       if (dead()) return;
       const n = initLength(all);
       const frags = n ? new Fragments().push(all.subarray(n)) : [];
       const track = n && pictureTrack(all.subarray(0, n));
-      const p = track && frags.length && firstPicture(frags[0], track);
+      let p = null; // the first piece may hold only sound
+      if (track) for (const f of frags) { p = firstPicture(f, track); if (p) break; }
       if (!p) throw new Error('nothing came');
       // Goes in between two runs of pictures. In the middle of one, the rest of that run would be lost.
       let told;
@@ -522,6 +557,11 @@ class StreamPlayer {
     }
     this.lookBehind();
     const a = this.ahead();
+    // Someone stepped back into a stretch that's still on its way. If it takes long, start afresh from there.
+    if (this.filling && a < 0.3 && !s.live && v.currentTime < this.filling.to) {
+      this.waitedFrom = this.waitedFrom || Date.now();
+      if (Date.now() - this.waitedFrom > 1500) { this.waitedFrom = 0; this.run(v.currentTime, 0); return; }
+    } else this.waitedFrom = 0;
     if (Date.now() - this.goodSince > 10000 && a > 1) this.retries = 0;
     if ((!v.paused || this.holding) && a < 0.3 && !this.filling) {
       for (let i = 0; i < b.length; i++) {
