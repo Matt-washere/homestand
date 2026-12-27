@@ -111,6 +111,17 @@ const epLabel = (e) => `S${e.s} E${e.e}${e.title ? ' · ' + e.title : ''}`;
 // shows you're caught up on that have more to come (wait), which don't count toward the limit.
 const nextSeason = (eps, id, n) => { const was = eps.find((e) => e.id === id); return !!(n.next && was && n.next.s > was.s); };
 const newSeason = (eps, id, n) => !!(n.plus || (n.due && n.due - Date.now() < seen.SOON)) && nextSeason(eps, id, n);
+// How many episodes of a show came out since it was last opened, without those already watched.
+async function newSince(id) {
+  const st = store.getState();
+  // Only what's already loaded can be checked without waiting on a request.
+  const own = vod.mine(id) ? vod.counts.get(id) : ((catalog.get(id) || {}).eps || []).length;
+  const n = own && st.epCount[id] ? Math.max(0, own - st.epCount[id]) : 0;
+  if (!n) return 0;
+  // An episode already watched isn't new, even if this device never opened the show since.
+  const l = vod.mine(id) ? await vod.listedSoon(id).catch(() => null) : catalog.get(id);
+  return l && l.eps ? Math.min(n, seen.unwatched(l.eps)) : n;
+}
 async function upNext(limit) {
   const st = store.getState();
   const newest = new Map();
@@ -138,7 +149,18 @@ async function upNext(limit) {
     if (n.wait) waiting++;
     out.push({ ...base, ref: { kind: 'episode', id: n.next ? n.next.id : p.ref.id, show: id }, sub: n.next ? (n.wait ? `S${n.next.s} E${n.next.e}` : epLabel(n.next)) : '', pos: 0, dur: 0, plus: n.plus || 0, season: newSeason(l.eps, p.ref.id, n), turn: nextSeason(l.eps, p.ref.id, n), at: Math.max(n.at || 0, back(id, p)), wait: !!n.wait, due: n.due || 0 });
   }
-  return upnext.split(upnext.sort(out));
+  const split = upnext.split(upnext.sort(out));
+  // Someone in the middle of a show keeps their place in it. Its card counts up with every episode that comes out,
+  // until the show is opened.
+  for (const p of out) {
+    if (!p.ref.show || p.wait) continue;
+    const l = !vod.mine(p.id) ? catalog.get(p.id) : vod.savedLists()[p.id] || vod.counts.has(p.id) ? await vod.listedSoon(p.id).catch(() => null) : null;
+    const was = st.epCount[p.id];
+    if (!l || !l.eps || !was) continue;
+    const more = l.eps.filter((e) => !e.soon && !e.tba).length - was;
+    p.plus = Math.max(0, Math.min(more, p.plus || upnext.ahead(l.eps, p.ref.id)));
+  }
+  return split;
 }
 
 // A show's episodes, and whether more are coming. A playlist lists only what's out, and doesn't say.
@@ -153,15 +175,12 @@ async function library() {
   const coming = new Map(next.filter((n) => n.wait && n.season).map((n) => [n.id, n.due]));
   const label = new Map(next.filter((n) => !n.wait).map((n) => [n.id, n.sub]));
   const fav = titles([...st.fav.series, ...st.fav.movie]);
-  vod.countEpisodes(st.fav.series);
+  vod.countEpisodes([...new Set([...st.fav.series, ...next.filter((n) => n.ref.show && !n.wait).map((n) => n.id)])]);
+  const waits = new Map(next.filter((n) => n.ref.show && !n.wait).map((n) => [n.id, n.plus]));
   for (const c of fav) {
     if (c.kind === 'series') {
       c.next = label.get(c.id) || '';
-      // Only what's already loaded can be checked without waiting on a request.
-      const own = vod.mine(c.id) ? vod.counts.get(c.id) : (catalog.get(c.id).eps || []).length;
-      if (own && st.epCount[c.id]) c.fresh = Math.max(0, own - st.epCount[c.id]);
-      // An episode already watched isn't new, even if this device never opened the show since.
-      if (c.fresh) { const l = vod.mine(c.id) ? await vod.listedSoon(c.id).catch(() => null) : catalog.get(c.id); if (l && l.eps) c.fresh = Math.min(c.fresh, seen.unwatched(l.eps)); }
+      c.fresh = waits.get(c.id) ?? await newSince(c.id); // the same number as in Continue watching
       c.coming = coming.get(c.id) || 0;
       c.caught = !c.next && !(c.fresh > 0) && seen.caughtUp(c.id);
     }
@@ -332,6 +351,7 @@ const handlers = {
     if (d.eps) store.setEpCount(id, d.eps.filter((e) => !e.soon && !e.tba).length); // opening a show clears its "new episodes" badge
     d.rate = (store.getState().rate[id] || {}).v || '';
     if (!d.fav && seen.over(id)) d.fav = 'seen';
+    d.dubs = !!store.getState().dubs[id];
     d.progress = Object.fromEntries([id, ...(d.eps || []).map((e) => e.id)].filter((k) => pr[k]).map((k) => [k, pr[k]]));
     return d;
   },
@@ -614,6 +634,8 @@ const handlers = {
   'vod:search': (q) => vod.search(String(q)),
   people: ({ name, id }) => worksOf(String(name).slice(0, 100), String(id)),
   'vod:suggest': (q) => (viaAddons() ? suggest.suggest(String(q)) : []),
+  dubs: ({ id, on }) => { const st = store.getState(); if (on) st.dubs[id] = Date.now(); else delete st.dubs[id]; store.saveState(); return !!on; }, // dub markers, chosen for each anime
+  dubbed: ({ ref, at }) => require('./dubbed').look(vod, ref, at),
   'vod:streamers': (ref) => vod.streamers(ref),
   'vod:streams': (q) => vod.ranked(q),
   'vod:lighter': ({ sid, down }) => (playing && playing.sid === sid && playing.target.addon ? vod.lighter(playing.ref, playing.target, down) : null),

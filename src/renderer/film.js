@@ -11,6 +11,8 @@ function makeFilm(o) {
   let busyT;
   const act = (...a) => { if (on?.n) api.call('film:do', a).catch(() => {}); };
   const which = (list, index) => { const n = list.findIndex((x) => x.index === index); return n < 0 ? null : { index, n: list[n].n ?? n }; };
+  // -1 means the first one, as everywhere else in the player. Passed on as it is, mpv would play without any sound.
+  const sound = (list, index) => which(list, index) || (list.length ? which(list, list[0].index) : null);
   const own = () => on.info.subs.find((s) => s.index === sp.sub);
 
   function remote(c) {
@@ -21,7 +23,7 @@ function makeFilm(o) {
       seek(t) { c.want = t; c.ahead = 0; wait(true, 'seek'); if (c.n) act('seek', t); else c.late = t; },
       play(go) { act('set', 'pause', !go); },
       changed() {
-        if (sp.audio !== c.audio) { c.audio = sp.audio; act('track', 'audio', which(c.info.audio, sp.audio)); }
+        if (sp.audio !== c.audio) { c.audio = sp.audio; act('track', 'audio', sound(c.info.audio, sp.audio)); }
         if (sp.sub !== c.sub) { c.sub = sp.sub; if (sp.sub >= 0 && sp.sub !== c.held) { c.held = sp.sub; c.text = ''; act('track', 'sub', which(c.info.subs, sp.sub)); } act('set', 'sub-visibility', own()?.type === 'image'); }
         write();
       }
@@ -45,7 +47,7 @@ function makeFilm(o) {
     const start = o.set();
     c.set = { ...start };
     try {
-      const n = await api.call('film:open', { sid: info.sid, start: at, audio: which(info.audio, audio), sub: which(info.subs, c.held), set: { ...start, 'sub-visibility': own()?.type === 'image' }, paused: !sp.wantPlay });
+      const n = await api.call('film:open', { sid: info.sid, start: at, audio: sound(info.audio, audio), sub: which(info.subs, c.held), set: { ...start, 'sub-visibility': own()?.type === 'image' }, paused: !sp.wantPlay });
       if (on !== c) return;
       c.n = n;
       act('set', 'pause', !sp.wantPlay);
@@ -110,10 +112,12 @@ function makeFilm(o) {
     sync();
     const key = JSON.stringify(where);
     if (key === last) return;
+    const lifted = last === '"full"';
     last = key;
     // The page is see-through only while it's on the layer: after getting there, and until before it leaves.
     const go = () => api.call('film:place', where).catch(() => {});
     if (full) go().then(() => { if (on && last === '"full"') document.documentElement.classList.add('film'); });
+    else if (!lifted) go(); // dragged about: straight away, or the picture trails behind
     else { document.documentElement.classList.remove('film'); requestAnimationFrame(() => requestAnimationFrame(() => { if (last === key) go(); })); }
   }
   setInterval(() => { if (on) { layout(); write(); } }, 100);

@@ -578,6 +578,23 @@ test('a TV with add-ons reads only channels, keeps what was watched, and reads t
   assert.deepEqual(JSON.parse(r.stdout || JSON.stringify(r.stderr)), [[2, 3, '/live,/movies,/auto'], [2, 1, ''], [2, 1, '/live,/auto'], 'Heat', [2, 3, '/live,/movies,/auto']]);
 });
 
+test('a playlist that fails with nothing saved is tried again by itself, and what went wrong is noted', async () => {
+  const { spawnSync } = require('node:child_process'); const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homestand-retry-'));
+  const run = `
+    const Module = require('module'); const load = Module._load; Module._load = (r, ...a) => (r === 'electron' ? { app: { getPath: () => ${JSON.stringify(dir)} }, safeStorage: { isEncryptionAvailable: () => false } } : load(r, ...a));
+    const store = require('./src/main/store'), catalog = require('./src/main/catalog'), said = []; let hits = 0; process.on('homestand:trouble', (w) => said.push(w));
+    catalog.RETRY.splice(0, 4, 40, 40, 40, 40);
+    const srv = require('http').createServer((q, s) => { hits++; if (hits < 3) { s.statusCode = 503; s.end(); } else s.end('#EXTM3U\\n#EXTINF:-1,ESPN\\nhttp://h/live/1.ts\\n'); }).listen(0, '127.0.0.1', async () => {
+      store.save({ guideBackup: false, fetchInfo: false, sources: [{ id: 'dddd4444', type: 'm3u', name: 'P', urls: [{ url: 'http://127.0.0.1:' + srv.address().port + '/l', kind: 'live' }] }] });
+      require('fs').writeFileSync(store.file('catalog-dddd4444.json.gz'), 'broken');
+      await catalog.init(() => {}); await new Promise((ok) => setTimeout(ok, 900));
+      console.log(JSON.stringify([hits, catalog.counts().live, Object.keys(catalog.status().errors).length, said.length, /couldn.t be read/.test(said[0]), /503/.test(said[1])])); process.exit();
+    });`;
+  const r = spawnSync(process.execPath, ['-e', run], { cwd: path.join(__dirname, '..'), encoding: 'utf8', timeout: 20000 });
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(JSON.parse(r.stdout || JSON.stringify(r.stderr)), [3, 1, 0, 2, true, true]);
+});
+
 test('sources: a good picture that many use in a sensible size comes first when that’s chosen', () => {
   const rank = require('../src/main/rank'); const s = (name, text, o = {}) => ({ how: 'play', name, text, ...o }); const names = (l) => rank.easy(l).map((x) => x.name);
   assert.deepEqual(names([s('A 4K', '👤 90 💾 9 GB'), s('A 1080p', '👤 90 💾 3.4 GB'), s('A 480p', '👤 90 💾 300 MB'), s('A 1080p tiny', '👤 90 💾 90 MB')]).slice(0, 2), ['A 1080p', 'A 4K']);
@@ -773,4 +790,24 @@ test('a service page shows each title once', () => {
   const n = (id, title, year = 2020) => ({ objectType: 'MOVIE', content: { title, originalReleaseYear: year, externalIds: { imdbId: id } } });
   assert.deepEqual(services.cards([n('tt1', 'A'), n('tt1', 'A'), n('tt2', 'a'), n(null, 'B'), n('tt3', 'A', 2021)]).map((c) => c.name + c.year), ['A2020', 'A2021']);
   assert.deepEqual(services.once([{ items: [{ id: 1 }, { id: 2 }] }, { items: [{ id: 2 }, { id: 3 }] }]).map((r) => r.items.map((c) => c.id)), [[1, 2], [3]]);
+});
+
+test('a dub counts only when a source really says so', () => {
+  const { said } = require('../src/main/dubbed'); const now = Date.UTC(2026, 11, 26); const at = now - 7 * 864e5;
+  const s = (...l) => said(l.map((text) => ({ name: '', text })), at, now);
+  assert.ok(s('[Yameii] Black Clover - S02E10 [English Dub] [CR WEB-DL 1080p]')); assert.ok(s('Black Clover - S02E09 - 2160p Eng/Jp Dub+MultiSub MKV'));
+  assert.ok(s('Show S02E10 1080p WEB-DL DUAL (Dual-Audio Multi-Subs) VARYG', '[AnoZu] Show S02E10 1080p Dual-Audio'));
+  assert.ok(!s('Show S02E10 1080p (Dual-Audio)')); // one alone may be mislabelled
+  assert.ok(!s('📁 Show S02 • E13 🎥 BluRay 🏷️ 8RM 🌐 Dual Audio', '📁 Show S02 • E13 🎥 BluRay 🏷️ iAHD 🌐 Dual Audio')); // no disc is out yet
+  assert.ok(!s('🌐 🇷🇺 / 🇺🇦 / 🇯🇵 / Dual Audio📝 🇺🇦', 'Show 🌐 💃🏻 / Dual Audio', '[Erai-raws] Show - 12 [MultiSub] Multi Subs / 🇬🇧'));
+  assert.ok(said([{ text: 'Show BluRay Dual Audio A' }, { text: 'Show BDRip Dual Audio B' }], now - 400 * 864e5, now));
+});
+
+test('episodes waiting after the one being watched count only while a show is coming out', () => {
+  const { ahead } = require('../src/main/upnext'); const now = Date.UTC(2026, 11, 26); const d = 864e5;
+  const eps = (last, more = []) => [{ id: 'x', s: 0, e: 1, at: now }, ...[1, 2, 3, 4].map((n) => ({ id: 'e' + n, s: 1, e: n, at: now - (last + (4 - n) * 7) * d })), ...more];
+  assert.equal(ahead(eps(0), 'e1', now), 3); assert.equal(ahead(eps(0), 'e4', now), 0);
+  assert.equal(ahead(eps(400), 'e1', now), 0); // long over: that's just what's left
+  assert.equal(ahead(eps(40, [{ id: 'e5', s: 1, e: 5, soon: now + d }]), 'e2', now), 2); // back from a break
+  assert.equal(ahead(eps(400, [{ id: 'f1', s: 2, e: 1, soon: now + 90 * d }]), 'e2', now), 0); // between seasons
 });

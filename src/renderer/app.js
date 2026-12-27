@@ -16,7 +16,15 @@ const App = (() => {
   let cleanup = []; // run when leaving a page
   let refreshPage = null; // current page's "data changed" hook
   const last = JSON.parse(localStorage.last || '{}'); // last category and sort per section
-  const remember = (k, v) => { last[k] = v; localStorage.last = JSON.stringify(last); };
+  // Android writes the page's own memory down late, and not at all when the app is force stopped. So on a TV, how the
+  // channels are listed is kept with the settings, which are saved at once.
+  const KEPT = TV ? ['gsort', 'guide'] : [];
+  const remember = (k, v) => {
+    const same = last[k] === v;
+    last[k] = v;
+    localStorage.last = JSON.stringify(last);
+    if (KEPT.includes(k) && !same) api.call('settings:save', { view: Object.fromEntries(KEPT.map((x) => [x, last[x] || ''])) }).catch(() => {});
+  };
   const call = (n, a) => api.call(n, a).catch((e) => { toast(e.message); throw e; });
 
   // ---- navigation ----
@@ -1215,7 +1223,7 @@ const App = (() => {
   const Orders = makeOrders({ view, call, go, watch, Addons: () => Addons, details: (...a) => details(...a), page: () => page, setRefresh: (f) => { refreshPage = f; } });
   const Title = makeTitle({
     view, call, go, Addons, More, playMovie, playEpisode, episode, epLabel, upTo,
-    page: () => page, refreshPage: () => refreshPage?.(), onLeave: (f) => cleanup.push(f)
+    page: () => page, state: () => S, refreshPage: () => refreshPage?.(), onLeave: (f) => cleanup.push(f)
   });
   const details = Title.details;
   // Looks that depend on settings: subtitles in the player, and spoiler blur.
@@ -1274,18 +1282,20 @@ const App = (() => {
     details(ref.show ? 'series' : 'movie', ref.show || ref.id, ref.s, null, ref.id);
   }
   // Back from the player: show updated progress and "continue watching".
-  // Where the app opens. On a TV that's always Browse, whichever tab was used last.
+  // Where the app opens: on a TV, the page chosen in Settings. Movies & TV always starts at Browse, whichever tab was used last.
+  const OPENS = ['guide', 'vod', 'sports', 'mylist'];
+  const opens = () => (OPENS.includes(S.settings.opens) ? S.settings.opens : S.settings.vodMode ? 'vod' : 'guide');
   function start() {
     if (TV) { remember('vod', { ...last.vod, kind: 'board' }); remember('addons', { ...last.addons, view: 'board', key: '', genre: '' }); }
-    go(TV && S.settings.vodMode ? 'vod' : 'home');
+    go(TV ? opens() : 'home');
   }
   function resumed() {
     if (Title.refresh(true)) return;
     if (page === 'home' || page === 'mylist' || page === 'order') setTimeout(() => refreshPage?.(), 60);
   }
 
-  api.call('boot').then((b) => { S = b; styled(); if (b.profiles.ask) { drawNav(); Profiles.ask(start); } else start(); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
-  return { openSheet, get updates() { return !!S?.updates; }, get offers() { return S?.settings.updates !== false; }, playLive, resumed, start, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; },
+  api.call('boot').then((b) => { S = b; for (const k of KEPT) if (typeof b.settings.view?.[k] === 'string') last[k] = b.settings.view[k]; styled(); if (b.profiles.ask) { drawNav(); Profiles.ask(start); } else start(); if (!b.ffmpeg) toast('ffmpeg is missing. See Settings.'); });
+  return { openSheet, OPENS, get opens() { return opens(); }, get updates() { return !!S?.updates; }, get offers() { return S?.settings.updates !== false; }, playLive, resumed, start, watch, details, programme, art, get page() { return page; }, refresh: () => refreshPage?.(), toChannel: (cat) => { if (!guideTo) return false; guideTo(cat); return true; },
     findChannel: (text) => { if (guideFind) guideFind(text); else { findLater = text; go('guide'); } },
     findTitle: (text) => { lastFind = text; findJump = true; go('vod', 'find'); }, chooseSource, peek, leaveOrder: () => Orders.leave(), playFrom: (d, i) => { const p = d.progress[d.eps[i].id]; playEpisode(d, i, p && !p.done && p.pos > 20 ? p.pos : 0); }, go, save: (p) => Settings.save(p), get settings() { return S.settings; } };
 })();

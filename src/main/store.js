@@ -55,6 +55,8 @@ const DEFAULTS = {
   area: { show: 'all', place: '' }, // which channels to list: everything, US only, or a cable lineup
   nav: ['home', 'sports', 'guide', 'vod', 'search'], // sidebar order
   navHidden: [],
+  view: {},              // TV: how the channels are listed: { gsort, guide } (order and group)
+  opens: '',             // TV: the page it opens on: 'guide', 'vod', 'sports' or 'mylist'; empty is Movies & TV once that's set up, else Live TV
   teams: [],             // favorite teams: [{ key, name, logo }]
   leagues: ['nfl', 'ncaaf', 'nba', 'ncaam', 'mlb', 'nhl', 'epl', 'mls', 'ucl', 'ufc', 'f1'],
   sportsExtra: ['redzone', 'golf', 'tennis'] // channels on the Sports page that don't follow from a league
@@ -82,7 +84,7 @@ function load() {
   settings = { ...DEFAULTS, ...raw };
   for (const k of SECRET) if (typeof raw[k] === 'string') {
     try { settings[k] = JSON.parse(safeStorage.decryptString(Buffer.from(raw[k], 'base64'))); }
-    catch { settings[k] = []; }
+    catch { settings[k] = /^trakt/.test(k) ? {} : []; } // these two aren't lists, and the window can't open if they are
   }
   // Subtitles used to be large and bold on a shaded box. Anything the viewer changed stays as it was.
   if (!settings.subLook && process.platform !== 'android') {
@@ -106,7 +108,7 @@ function save(patch) {
 // The first profile's file has the name it always had.
 const who = () => load().profile || 'main';
 const stateFile = (id) => file(id === 'main' ? 'state.json' : `state-${id}.json`);
-const readState = (id) => ({ fav: { live: [], movie: [], series: [] }, progress: {}, recent: [], hidden: {}, epCount: {}, titles: {}, picks: {}, use: {}, rate: {}, seen: {}, kept: {}, looked: {}, back: {}, ...(readJson(stateFile(id)) || {}) });
+const readState = (id) => ({ fav: { live: [], movie: [], series: [] }, progress: {}, recent: [], hidden: {}, epCount: {}, titles: {}, picks: {}, use: {}, rate: {}, seen: {}, kept: {}, looked: {}, back: {}, dubs: {}, ...(readJson(stateFile(id)) || {}) });
 // After waiting for anything, compare with what this gave before: it's another object once someone else is watching.
 function getState() {
   if (!state) state = readState(who());

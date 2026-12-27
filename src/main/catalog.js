@@ -13,6 +13,8 @@ const gzip = promisify(zlib.gzip);
 const gunzip = promisify(zlib.gunzip);
 const KINDS = ['live', 'movie', 'series'];
 const STALE = 12 * 3600e3;
+// With no channels at all to show, a failed download is tried again this soon; after that every half hour, like any other.
+const RETRY = [15e3, 45e3, 120e3, 300e3];
 const EPG_STALE = 5 * 3600e3;
 const EPG_PART = 3600e3; // after a guide that came with channels missing
 
@@ -25,6 +27,10 @@ const bySource = new Map(); // source id -> loaded catalog (+ at)
 const status = { loading: false, text: '', errors: {}, guideAt: 0, guideError: '' };
 let notify = () => {};
 let running = null;
+let retryT = null;
+let retried = 0;
+// For finding out later what went wrong: the TV app keeps a short list of these (Settings, About).
+const trouble = (what) => process.emit('homestand:trouble', what);
 let lastQuery = { key: '', list: [] };
 let guideRunning = null;
 
@@ -136,7 +142,7 @@ async function init(cb, calm) {
 async function load(calm) {
   for (const src of store.load().sources) {
     const c = await readGz(catFile(src.id));
-    if (!c) continue;
+    if (!c) { trouble(`The saved channel list ${fs.existsSync(catFile(src.id)) ? 'couldn’t be read' : 'was missing'}, so it’s downloaded again`); continue; }
     bySource.set(src.id, c);
     if (trim(c)) keep(src.id, c).catch(() => {}); // the next start reads the smaller one
   }
@@ -181,13 +187,17 @@ async function doRefresh(force) {
       if (c.warning) status.errors[src.id] = c.warning; else delete status.errors[src.id];
       changed = true;
       rebuild();
-      await keep(src.id, c);
+      await keep(src.id, c).catch((e) => { trouble(`The channel list couldn’t be saved (${e.code || e.message})`); throw e; });
     } catch (e) {
       status.errors[src.id] = e.message; // any earlier copy stays usable
+      if (!bySource.has(src.id) && !retried) trouble(`The channels didn’t load: ${e.message}`);
     }
   }
   rebuild();
   set({ loading: false, text: '' });
+  clearTimeout(retryT);
+  if (!sources.some((s) => !bySource.has(s.id))) retried = 0;
+  else if (retried < RETRY.length) { retryT = setTimeout(() => refresh(false), RETRY[retried++]); retryT.unref?.(); }
   refreshGuide(force || changed).then(refreshFacts);
 }
 // Providers add channels for single games shortly before they start, so Sports asks for a newer list than
@@ -407,7 +417,7 @@ async function resolve(ref) {
 
 module.exports = {
   all: (kind) => data[kind],
-  applyArea, places: () => area.places(data.live), init, refresh, freshen, liveAge, liveAt, LIVE_STALE, refreshGuide, dropBackup, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
+  applyArea, places: () => area.places(data.live), init, refresh, freshen, liveAge, liveAt, LIVE_STALE, RETRY, refreshGuide, dropBackup, refreshFacts, facets, list, search, byIds, categories, counts, guide, episodes, resolve,
   status: () => ({ ...status, accounts: Object.fromEntries([...bySource].map(([k, v]) => [k, { at: v.at, account: v.account, slim: !!v.slim, live: v.live.length, movie: v.movie.length, series: v.series.length }])) }),
   get: (id) => index.get(id), sourceOf, live: () => data.live, card
 };

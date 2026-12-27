@@ -504,11 +504,54 @@ const Player = (() => {
     api.call('fullscreen', false);
     App.resumed();
   }
+  // The small player stays where it was dragged to, kept as parts of the room there is, so it's never off the window.
+  // Clear of the edges, and of Windows' own buttons along the top.
+  const EDGE = 20, TOP = 44;
+  const room = () => ({ x: Math.max(1, innerWidth - root.offsetWidth - EDGE * 2), y: Math.max(1, innerHeight - root.offsetHeight - TOP - EDGE) });
+  function corner() {
+    let at;
+    try { at = JSON.parse(localStorage.miniAt); } catch { /* never moved */ }
+    if (!at || ![at.x, at.y].every((n) => n >= 0 && n <= 1)) return;
+    const m = room();
+    root.style.left = Math.round(EDGE + at.x * m.x) + 'px';
+    root.style.top = Math.round(TOP + at.y * m.y) + 'px';
+  }
+  addEventListener('resize', () => { if (root.classList.contains('mini')) place(); });
+  let drag = null;
+  root.addEventListener('pointerdown', (e) => {
+    if (e.button || !root.classList.contains('mini') || e.target.closest('button')) return;
+    const r = root.getBoundingClientRect();
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, left: r.left, top: r.top, moved: false };
+    root.setPointerCapture(e.pointerId);
+  });
+  root.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    if (!root.classList.contains('mini')) { letGo(); return; }
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    drag.moved = true;
+    root.classList.add('moving');
+    const m = room(), part = (n) => Math.min(1, Math.max(0, n));
+    localStorage.miniAt = JSON.stringify({ x: part((drag.left + dx - EDGE) / m.x), y: part((drag.top + dy - TOP) / m.y) });
+    corner();
+    film?.layout();
+  });
+  function letGo() {
+    if (drag?.moved) {
+      root.classList.remove('moving');
+      // Letting go isn't a click on the picture, which would open it.
+      const eat = (x) => { x.stopPropagation(); x.preventDefault(); };
+      addEventListener('click', eat, { capture: true, once: true });
+      setTimeout(() => removeEventListener('click', eat, true), 50);
+    }
+    drag = null;
+  }
+  for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) root.addEventListener(n, letGo);
   // While the guide is open the small player sits in its preview box instead of the corner.
   let dockEl = null;
   const place = () => {
     setTimeout(() => film?.layout());
-    if (!dockEl || !root.classList.contains('dock')) { for (const k of ['left', 'top', 'width', 'height']) root.style[k] = ''; return; }
+    if (!dockEl || !root.classList.contains('dock')) { for (const k of ['left', 'top', 'width', 'height']) root.style[k] = ''; if (root.classList.contains('mini')) corner(); return; }
     const r = dockEl.getBoundingClientRect();
     Object.assign(root.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   };

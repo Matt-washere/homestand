@@ -336,6 +336,8 @@ video::cue { background: #000000a6; font: 600 1em 'Segoe UI', sans-serif; }
 #player.idle .ptop, #player.idle .controls { opacity: 0; pointer-events: none; }
 .minibar { display: none; }
 #player.mini { inset: auto 20px 20px auto; width: 380px; height: 254px; border-radius: 10px; overflow: hidden; background: var(--card2); cursor: pointer; box-shadow: 0 8px 30px #000a; }
+#player.mini { touch-action: none; user-select: none; }
+#player.mini.moving, #player.mini.moving * { cursor: grabbing; }
 #player.mini video { height: 214px; background: #000; }
 #player.mini .ptop, #player.mini .controls, #player.mini .upnext, #player.mini .skipb { display: none; }
 #player.mini > .spin { margin: 85px auto auto; }
@@ -1000,6 +1002,9 @@ dialog.who h1 { font-size: 38px; margin: 0; }
 /* Anime episodes outside the story */
 .filler { display: inline-block; margin: 3px 0 1px; padding: 1px 9px; border-radius: 99px; font-size: 11px; font-weight: 700; background: #ffb3472e; color: #ffc672; }
 .filler.recap { background: #7fa8ff2b; color: #a9c4ff; }
+.dubbar { min-height: 20px; margin-top: -4px; }
+.filler.dubbed { background: #2fbf712e; color: #7be0a8; }
+.filler + .filler { margin-left: 6px; }
 .plist hr { width: 100%; border: 0; border-top: 1px solid #ffffff1f; margin: 6px 0; flex: none; }
 
 /* ===== a title's page: everything about it in one block at the bottom left, beside bright artwork ===== */

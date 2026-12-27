@@ -228,6 +228,7 @@ class VirtualGrid {
 
 // Anime episodes that aren't part of the story.
 const FILLER = { filler: 'Filler', recap: 'Recap' };
+const dubTag = (on) => on && h('span.filler.dubbed', { title: 'One of your add-ons has it with English sound' }, 'Dub available');
 const fillerTag = (k) => FILLER[k] && h('span.filler.' + k, { title: k === 'filler' ? 'Not from the original manga, so it can be skipped' : 'Mostly goes over earlier episodes' }, FILLER[k]);
 
 // The file's own subtitles to use for the first of these languages it has: all the dialogue, rather than only signs and songs.

@@ -260,8 +260,16 @@ const makeAddons = (x) => {
     }
     return false;
   }
-  const isDub = (s) => DUB.test(`${s.name || ''} ${s.text || ''}`) || englishSound(s.text || '');
-  // o: { anime } — anime marks its dubbed releases
+  // at: when the episode came out. No disc is out within weeks, so a "BluRay" by then is made up, whatever it says.
+  function isDub(s, at) {
+    const t = `${s.name || ''} ${s.text || ''}`;
+    if (at && Date.now() - at < 45 * 864e5 && /\b(blu-?ray|bdrip|bdremux)\b/i.test(t)) return false;
+    if (/\beng(lish)?[ ._-]?dub/i.test(t)) return true;
+    const g = /🌐([^📝\n]*)/u.exec(t); // the audio languages, when they're listed: two of them needn't include English
+    if (g && /[\u{1F1E6}-\u{1F1FF}]{2}|💃|🌎/u.test(g[1]) && !ENGLISH.test(g[1])) return false;
+    return DUB.test(t) || englishSound(s.text || '');
+  }
+  // o: { anime, at } — anime marks its dubbed releases
   function sources(ref, heading, play, back, o = {}) {
     const body = h('div.eps.srcs');
     const filter = h('select', { 'aria-label': 'Add-on', hidden: true, onchange: () => { only = filter.value; paint(); } });
@@ -288,7 +296,7 @@ const makeAddons = (x) => {
     // In the order they came (rank.js, or the add-on's own if that's chosen in Settings); dubs are only marked.
     const draw = (q) => {
       if (!q.r) return;
-      const dub = (s) => !!o.anime && isDub(s);
+      const dub = (s) => !!o.anime && isDub(s, o.at);
       q.box.replaceChildren(...q.r.map((s) => h('button.src' + (s.last ? '.last' : ''), { disabled: !s.how, title: s.why || null, onclick: () => (s.how === 'web' ? call('vod:web', s.n) : play(s.n)) },
         h('div.srcname', null, h('b', null, s.name || q.a.name), dub(s) && h('i.dubtag', null, 'DUB'), s.last && h('em', null, 'Last used')), h('span', null, s.how ? s.text : `${s.text}\n${s.why}`.trim()), s.how === 'play' && icon('play', 16), s.how === 'web' && h('small', null, 'Opens in browser'))));
     };
@@ -310,5 +318,5 @@ const makeAddons = (x) => {
     return [h('div.sbar', null, back && h('button.arrow', { 'aria-label': 'Back to episodes', onclick: back }, icon('left', 16)), h('b.srctitle', null, heading), wait), h('div.sbar', null, filter), body];
   }
 
-  return { on, choice, page, settingsParts, homeRows, sources };
+  return { on, choice, page, settingsParts, homeRows, sources, isDub };
 };

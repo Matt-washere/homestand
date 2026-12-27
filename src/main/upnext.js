@@ -22,6 +22,17 @@ function after({ eps, id, ts, ended, now = Date.now() }) {
   return null;
 }
 
+// Someone partway through a show that's still coming out: how many are out after the episode they're on. 0 for a show
+// that's over or between seasons, where that would only be how much is left.
+function ahead(eps, id, now = Date.now()) {
+  const own = eps.filter((e) => e.s > 0);
+  const out = own.filter((e) => !e.soon && !e.tba);
+  const last = out[out.length - 1];
+  if (!last || !(now - last.at < 30 * DAY || own.some((e) => e.s === last.s && e.soon))) return 0;
+  const i = out.findIndex((e) => e.id === id);
+  return i < 0 ? 0 : out.length - 1 - i;
+}
+
 // New episodes come first for two weeks, then the rest by when they were watched, then those with nothing to watch yet, soonest first. A new season about to
 // start (season) isn't left at the end with those.
 function sort(list, now = Date.now()) {
@@ -36,4 +47,4 @@ function split(list, now = Date.now()) {
   return { next: on.filter((x) => !far(x)), later: on.filter(far).sort((a, b) => a.due - b.due) };
 }
 
-module.exports = { split, after, sort };
+module.exports = { split, after, ahead, sort };

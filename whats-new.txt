@@ -1,4 +1,5 @@
-Movies and shows on a PC now play with mpv: far less memory, quicker skips and a smoother picture. If something doesn't play right, the earlier player is in Settings under Player, Advanced.
-Settings, Player is much shorter: the everyday settings come first, and the rest is folded away under More
-Best picture now skips squeezed and oversized files, and keeps the add-on's own order between good ones
-Embedded subtitles show almost at once, and a dropped link picks up again where it was
+Fixed: movies and shows with a single sound track could play without sound
+The small player can be dragged anywhere in the window, and stays where you put it
+Anime from add-ons: "Show dub markers" on a show's page marks the episodes that are out with English sound
+Shows you're in the middle of count new episodes on their card in Continue watching, until you open them
+Fixed: the window could stay empty when Windows couldn't read the saved sign-ins

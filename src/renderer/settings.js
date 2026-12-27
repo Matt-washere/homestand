@@ -56,6 +56,7 @@ const makeSettings = (x) => {
     const part = (k, name, hint) => row(name, hint, h('select', { onchange: (e) => save({ homeRows: { ...want, [k]: e.target.value } }) }, [['auto', 'Automatic'], ['show', 'Always show'], ['hide', 'Never show']].map(([v, t]) => h('option', { value: v, selected: v === want[k] }, t))));
     return [
       card('Display', choose('zoom', 'Interface size', TV ? 'Makes everything on screen bigger or smaller.' : 'Ctrl and + or − also works.', [[0.8, '80%'], [0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%'], ...(TV ? [] : [[1.75, '175%']])]),
+        TV && row('Home screen', 'What Homestand opens on.', h('select', { onchange: (e) => save({ opens: e.target.value }) }, App.OPENS.map((id) => h('option', { value: id, selected: id === App.opens }, x.LABEL[id])))),
         toggle('blurNew', 'Blur unwatched episode pictures', 'Avoids spoilers.'),
         !TV && toggle('light', 'Lower usage', 'For older or slower PCs. Keeps much less video in memory, so skipping far back may take a moment to load. Artwork stays still, and intros aren’t learned ahead of time. Picture quality stays the same. Memory use drops from the next video you play.')),
       !TV && card('Home', part('vod', 'Movies and shows', window.makeNow ? 'Choose Never show to leave a section out.' : 'Automatic puts what you watch most first, and drops sections you never use.'), part('live', 'Channels'), part('sports', 'Games')),

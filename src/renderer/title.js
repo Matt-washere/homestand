@@ -97,6 +97,7 @@ const makeTitle = (x) => {
     const credit = (label, list) => list.length > 0 && h('p.credit', null, label + ' ', names(list, (n) => who(n), ', '));
     const who = (n) => More.people(d) && (() => More.person({ kind, id }, n));
     let fill = {}; // which episodes are filler or a recap, for anime
+    const dub = {}; // which are out with English sound
     const text = h('div.dtext');
     const paint = () => {
       const e = on >= 0 ? eps[on] : null;
@@ -124,7 +125,7 @@ const makeTitle = (x) => {
       on = i;
       paint();
       const p = P[e.id];
-      side.replaceChildren(...Addons.sources(episode(d, i).ref, epLabel(e), (n) => playEpisode(d, i, part(p) ? p.pos : 0, n), () => { on = -1; paint(); showEps(); drawEps(); }, { anime: d.anime }));
+      side.replaceChildren(...Addons.sources(episode(d, i).ref, epLabel(e), (n) => playEpisode(d, i, part(p) ? p.pos : 0, n), () => { on = -1; paint(); showEps(); drawEps(); }, { anime: d.anime, at: e.at }));
     };
     const pickSeason = h('select', { 'aria-label': 'Season', onchange: (e) => { season = +e.target.value; drawEps(); } }, seasons.map((n) => h('option', { value: String(n), selected: n === season }, n ? [`Season ${n}`, seasonYear(eps, n)].filter(Boolean).join(' · ') : 'Specials')));
     const step = (n) => { const s = seasons[seasons.indexOf(season) + n]; if (s !== undefined) { season = s; pickSeason.value = String(s); drawEps(); } };
@@ -143,15 +144,44 @@ const makeTitle = (x) => {
       list.replaceChildren(...(shown.length ? shown.map((e) => {
         const i = eps.indexOf(e);
         const p = P[e.id];
-        return h('div.eprow' + (i === at ? '.cur' : ''), null, h('button.ep' + (p?.done ? '.seen' : ''), { title: e.plot || null, onclick: () => (d.addon ? askSource(i) : playEpisode(d, i, part(p) ? p.pos : 0)) },
+        return h('div.eprow' + (i === at ? '.cur' : ''), { 'data-ep': String(i) }, h('button.ep' + (p?.done ? '.seen' : ''), { title: e.plot || null, onclick: () => (d.addon ? askSource(i) : playEpisode(d, i, part(p) ? p.pos : 0)) },
           h('div.ethumb' + (p ? '' : '.fresh'), null, art(e.logo, String(e.e), 'eimg'), p && h('div.pbar', null, h('i', { style: `width:${Math.min(100, p.pos / p.dur * 100)}%` }))),
-          h('div.etext', null, h('b', null, `${epQ ? `S${e.s} · ` : ''}${e.e}. ${e.title || 'Episode ' + e.e}`), fillerTag(fill[e.id]), e.soon || e.tba ? h('p', null, e.tba ? 'No release date yet' : `Comes out ${day(e.soon)}`) : e.plot && h('p', null, e.plot))),
+          h('div.etext', null, h('b', null, `${epQ ? `S${e.s} · ` : ''}${e.e}. ${e.title || 'Episode ' + e.e}`), fillerTag(fill[e.id]), dubTag(d.dubs && dub[e.id]), e.soon || e.tba ? h('p', null, e.tba ? 'No release date yet' : `Comes out ${day(e.soon)}`) : e.plot && h('p', null, e.plot))),
         h('button.tick' + (p?.done ? '.on' : ''), { title: p?.done ? 'Mark unwatched' : 'Mark watched', 'aria-label': `${p?.done ? 'Mark unwatched' : 'Mark watched'}: ${epLabel(e)}`, onclick: () => setWatched([e], !p?.done) }, icon('check', 14)));
       }) : [h('div.empty', null, 'No episodes match.')]));
       list.scrollTop = keep;
+      lookSoon();
     };
     const findEp = h('div.sbar', null, h('input', { type: 'search', placeholder: 'Find an episode', 'aria-label': 'Find an episode', oninput: (e) => { epQ = e.target.value.trim().toLowerCase(); drawEps(); } }), markB);
-    const showEps = () => side.replaceChildren(...(eps.length ? [h('div.sbar', null, prevB, pickSeason, nextB), findEp, list] : [h('div.empty', null, d.addon ? 'No episodes are listed for this show.' : 'Your provider lists no episodes for this show.')]));
+    // Only for an anime where it's turned on, and only for the episodes in view, one after another: the add-ons are asked
+    // about each, and they shouldn't be asked too much.
+    const asked = new Set();
+    let finding = false;
+    let settleT;
+    const inView = () => { const b = list.getBoundingClientRect(); return [...list.children].filter((r) => { const q = r.getBoundingClientRect(); return r.dataset.ep && q.bottom > b.top && q.top < b.bottom; }).map((r) => eps[+r.dataset.ep]); };
+    const dubNote = h('small.dim');
+    const dubB = h('button.link', { onclick: async () => { d.dubs = await call('dubs', { id, on: !d.dubs }); dubWord(); drawEps(); } });
+    const dubWord = () => { dubB.textContent = d.dubs ? 'Hide dub markers' : 'Show dub markers'; dubNote.textContent = d.dubs && finding ? 'Checking your add-ons…' : ''; };
+    const dubBar = d.anime && d.addon && h('div.sbar.dubbar', null, dubNote, h('div.grow'), dubB);
+    dubWord();
+    const findDubs = async () => {
+      if (finding || !dubBar) return;
+      while (d.dubs && box.isConnected && list.isConnected) {
+        const e = inView().find((e) => !e.soon && !e.tba && !asked.has(e.id));
+        if (!e) break;
+        asked.add(e.id);
+        finding = true;
+        dubWord();
+        dub[e.id] = await api.call('dubbed', { ref: episode(d, eps.indexOf(e)).ref, at: e.at }).catch(() => null);
+        const row = d.dubs && dub[e.id] && [...list.children].find((r) => eps[+r.dataset.ep] === e);
+        if (row && !row.querySelector('.dubbed')) (row.querySelector('.filler') || row.querySelector('.etext b')).after(dubTag(true));
+      }
+      finding = false;
+      dubWord();
+    };
+    const lookSoon = () => { clearTimeout(settleT); settleT = setTimeout(findDubs, 250); };
+    list.addEventListener('scroll', lookSoon, { passive: true });
+    const showEps = () => side.replaceChildren(...(eps.length ? [h('div.sbar', null, prevB, pickSeason, nextB), findEp, dubBar, list].filter(Boolean) : [h('div.empty', null, d.addon ? 'No episodes are listed for this show.' : 'Your provider lists no episodes for this show.')]));
     if (kind === 'series') showEps();
     else if (d.addon) side.replaceChildren(...Addons.sources({ kind: 'movie', id }, 'Sources', (n) => playMovie(d, part(P[id]) ? P[id].pos : 0, n), null, { anime: d.anime }));
 
