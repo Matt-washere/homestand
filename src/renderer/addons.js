@@ -293,12 +293,15 @@ const makeAddons = (x) => {
       q.r = r;
       draw(q);
     };
-    // In the order they came (rank.js, or the add-on's own if that's chosen in Settings); dubs are only marked.
+    // In the order they came (rank.js, or the add-on's own if that's chosen in Settings), as set up in Settings, Sources.
     const draw = (q) => {
       if (!q.r) return;
       const dub = (s) => !!o.anime && isDub(s, o.at);
-      q.box.replaceChildren(...q.r.map((s) => h('button.src' + (s.last ? '.last' : ''), { disabled: !s.how, title: s.why || null, onclick: () => (s.how === 'web' ? call('vod:web', s.n) : play(s.n)) },
-        h('div.srcname', null, h('b', null, s.name || q.a.name), dub(s) && h('i.dubtag', null, 'DUB'), s.last && h('em', null, 'Last used')), h('span', null, s.how ? s.text : `${s.text}\n${s.why}`.trim()), s.how === 'play' && icon('play', 16), s.how === 'web' && h('small', null, 'Opens in browser'))));
+      const l = x.Sources.arranged(q.r, ref, q.a, { anime: o.anime, dub });
+      const gone = l.filter((c) => c.why).length;
+      q.box.replaceChildren(...l.filter((c) => !c.why || q.all).map(({ s, look, why }) => h('button.src' + (s.last ? '.last' : '') + (look ? '.looked' : '') + (why ? '.gone' : ''), { disabled: !s.how, title: s.why || (look ? `${s.name}\n${s.text}`.trim() : null), onclick: () => (s.how === 'web' ? call('vod:web', s.n) : play(s.n)) },
+        h('div.srcname', null, h('b', null, look ? look.top : s.name || q.a.name), !look && dub(s) && h('i.dubtag', null, 'DUB'), s.last && h('em', null, 'Last used')), look ? h('span', null, look.more) : h('span', null, s.how ? s.text : `${s.text}\n${s.why}`.trim()), s.how === 'play' && icon('play', 16), s.how === 'web' && h('small', null, 'Opens in browser'), why && h('span.whygone', null, `Left out: ${why}`))),
+        gone > 0 && h('p.dim.srcwait', null, `${gone === l.length ? 'Your Sources settings leave out all ' : ''}${gone}${gone === l.length ? ' of these' : ' left out'}. `, h('button.link', { onclick: () => { q.all = !q.all; draw(q); } }, q.all ? 'Hide them again' : 'Show them')));
     };
     (async () => {
       let who;
@@ -318,5 +321,5 @@ const makeAddons = (x) => {
     return [h('div.sbar', null, back && h('button.arrow', { 'aria-label': 'Back to episodes', onclick: back }, icon('left', 16)), h('b.srctitle', null, heading), wait), h('div.sbar', null, filter), body];
   }
 
-  return { on, choice, page, settingsParts, homeRows, sources, isDub };
+  return { on, choice, page, settingsParts, homeRows, sources, isDub, arranged: x.Sources.arranged };
 };

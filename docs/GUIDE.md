@@ -28,6 +28,21 @@ Browse has tabs for movies, TV shows and anime. Anime is picked out of the anima
 
 Cinemeta (titles and artwork) and OpenSubtitles are installed to begin with. Neither provides video. To add others, paste their `manifest.json` links. Homestand doesn't include, recommend or check any add-on, so only install ones you trust.
 
+### Choose which sources are listed, and how they look
+
+Go to **Settings → Sources**. Until you change something there, sources look exactly the way each add-on wrote them.
+
+<img src="sources-look.jpg" alt="Settings, Sources: which sources are listed, with a preview">
+
+- **Which ones:** pick languages, quality, the biggest file, what goes first and what to leave out. **Leave out words** hides any source with that word in it. The end of each list says how many were left out, with a button to show them. The source you used last always stays.
+- **How they look:** click a ready-made look. On a PC you can then change it: click or drag blocks into the top line or the details, type anything around them, and click a block to give it a color. This saves a copy, so the original stays.
+- **Movies, TV shows and anime** follow the same setup until you give one of them its own.
+- **Use this look for** lets some add-ons keep the look they come with.
+- **Advanced** (PC) adds your own rules, such as moving everything with a certain word to the top.
+- **Share:** **Copy code** gives a code with your choices and looks, never add-on links or keys. A friend pastes it in the same place. For a TV, open **Settings → Sources → Send a code** there and paste it on your phone.
+
+Homestand reads all this from the text an add-on sends, so it can't show or filter by something the add-on doesn't mention. It asks the add-on for nothing extra.
+
 Homestand plays direct links, which includes the ones add-ons give you through a debrid service. Sign up with the service yourself, then put your account in the add-on's own settings page before copying its link. Homestand has no torrent or Usenet engine, so sources that need one are shown but can't be played. Live channels from add-ons aren't supported.
 
 ### Bring over a Stremio account

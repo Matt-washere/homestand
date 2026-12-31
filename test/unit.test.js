@@ -811,3 +811,65 @@ test('episodes waiting after the one being watched count only while a show is co
   assert.equal(ahead(eps(40, [{ id: 'e5', s: 1, e: 5, soon: now + d }]), 'e2', now), 2); // back from a break
   assert.equal(ahead(eps(400, [{ id: 'f1', s: 2, e: 1, soon: now + 90 * d }]), 'e2', now), 0); // between seasons
 });
+
+// ---- Settings, Sources ----
+const Looks = require('../src/renderer/looks');
+const SRC = {
+  comet: { how: 'play', name: '[TB⚡] Comet 1080p', text: '📁 Dune (2021)\n🎥 BluRay REMUX 🎞️ HEVC 🏷️ KITE📡 Stan \n📺 HDR10 🎧 DD+ 🔊 5.1\n📦 8 GB ⏱️ 2h:35m 🔍 DebridAccount|torbox\n🌐 🇬🇧 / 🇮🇹📝 🇬🇧 / 🇷🇺', file: '', size: 0 },
+  tio: { how: 'play', name: '[TB+] Torrentio\n4k DV', text: 'Dune.2021.2160p.DV.WEB-DL.DTS-HD.MA.5.1.x265-ABC\n👤 1,250 💾 20.81 GB ⚙️ 1337x\n🇷🇺' },
+  wait: { how: 'play', name: '[TB download] Torrentio\n720p', text: 'Dune.2021.720p.HDCAM.x264\n👤 2 💾 900 MB ⚙️ Rutor' },
+  pengu: { how: 'play', name: '𝟒𝐊 • 𝐏𝐞𝐧𝐠𝐮𝐏𝐥𝐚𝐲', text: 'The Italian Job\nʟᴀɴɢ • English » Hindi\nꜱɪᴢᴇ • 7.98 GB' }
+};
+const setupOf = (f, more = {}) => ({ sets: { all: { f, ...more } } });
+test('sources: what each add-on writes is read the same way', () => {
+  const c = Looks.read(SRC.comet);
+  assert.deepEqual([c.res, c.hdr, c.langs, c.gb, c.a, c.q, c.v, c.grp, c.site, c.add, c.ready, c.wait], ['1080p', 'HDR', ['English', 'Italian'], 8, 'DD+ 5.1', 'REMUX', 'H.265', 'KITE', 'DebridAccount', 'Comet', true, false]);
+  const t = Looks.read(SRC.tio);
+  assert.deepEqual([t.res, t.hdr, t.langs, t.gb, t.n, t.a, t.site, t.add], ['4K', 'Dolby Vision', ['Russian'], 20.81, 1250, 'DTS-HD 5.1', '1337x', 'Torrentio']);
+  const w = Looks.read(SRC.wait);
+  assert.deepEqual([w.q, w.wait, w.ready, w.langs, w.gb], ['CAM', true, false, [], 0.9]);
+  const p = Looks.read(SRC.pengu, { addon: 'PenguPlay' });
+  assert.deepEqual([p.res, p.langs, p.gb, p.add, p.ready, p.wait], ['4K', ['English', 'Hindi'], 7.98, 'PenguPlay', false, false]);
+  assert.deepEqual(Looks.read({ name: 'X', text: 'The Italian Job\n1 GB' }).langs, []); // a title isn't a language
+  assert.deepEqual(Looks.read({ name: 'X', text: 'Show.S01E01.1080p.Dual.Audio' }, { anime: true, dub: true }).langs, ['English', 'Japanese']);
+});
+test('sources: nothing changes until something is chosen', () => {
+  const l = Object.values(SRC);
+  for (const raw of [undefined, {}, { sets: {} }, { sets: { all: { look: 'gone' } } }]) assert.deepEqual(Looks.apply(l, raw, 'movie').map((x) => [x.s, x.why, x.look]), l.map((s) => [s, '', null]));
+});
+test('sources: leaving out, listing first, and separate setups', () => {
+  const l = Object.values(SRC);
+  const names = (raw, kind = 'movie') => Looks.apply(l, raw, kind).filter((x) => !x.why).map((x) => Object.keys(SRC).find((k) => SRC[k] === x.s));
+  assert.deepEqual(names(setupOf({ lang: ['English'] })), ['comet', 'wait', 'pengu']); // one that doesn't say stays
+  assert.deepEqual(names(setupOf({ lang: ['English'], hide: ['Language not stated'] })), ['comet', 'pengu']);
+  assert.deepEqual(names(setupOf({ res: ['4K'], max: ['10 GB'] })), ['pengu']);
+  assert.deepEqual(names(setupOf({ hide: ['Cam recordings'], words: ['kite'] })), ['tio', 'pengu']);
+  assert.deepEqual(names(setupOf({ first: ['Smallest files'] })), ['wait', 'pengu', 'comet', 'tio']);
+  assert.deepEqual(names(setupOf({}, { rules: { first: ['pop'], hide: ['wait'], only: ['g:7'] } })), ['tio', 'comet', 'pengu']);
+  const two = { sets: { all: { f: { res: ['4K'] } }, anime: { f: { res: ['720p'] } } } };
+  assert.deepEqual([names(two), names(two, 'show'), names(two, 'anime')], [['tio', 'pengu'], ['tio', 'pengu'], ['wait']]);
+  // The one used last always stays, and choosing by itself never ends up with nothing.
+  assert.equal(Looks.apply([{ ...SRC.tio, last: true }], setupOf({ lang: ['English'] }), 'movie')[0].why, '');
+  assert.deepEqual(Looks.allowed([SRC.tio], setupOf({ lang: ['English'] }), 'movie'), [SRC.tio]);
+  assert.deepEqual(Looks.allowed([SRC.tio, SRC.comet], setupOf({ lang: ['English'] }), 'movie'), [SRC.comet]);
+});
+test('sources: a look says only what a source has, and add-ons can keep their own', () => {
+  const said = (s, look, o = {}) => Looks.apply([s], { sets: { all: { look, off: ['keeps'] } } }, 'movie', o)[0].look;
+  const text = (s, look, o) => said(s, look, o).map((b) => b.map((line) => line.map((x) => x.t).join('')).join('\n')).join('\n');
+  assert.equal(text(SRC.comet, 'Homestand'), 'C 1080p HDR\nEnglish + Italian\n8 GB • Comet');
+  assert.equal(text(SRC.pengu, 'Homestand', { addon: 'PenguPlay' }), '🐧 4K\nEnglish + Hindi\n8 GB • PenguPlay');
+  assert.equal(said(SRC.comet, 'Badges', { id: 'keeps' }), null);
+  for (const n of Object.keys(Looks.LOOKS)) for (const s of Object.values(SRC)) assert.ok(text(s, n).trim(), n);
+  assert.deepEqual([Looks.sign('Torrentio TB').t, Looks.sign('Brand New').t, Looks.sign('')], ['T', 'B', null]);
+});
+test('sources: a code carries choices and looks, nothing else, and bad ones are refused', () => {
+  const mine = { Mine: [[{ k: 'res', c: 'gold', v: 'x' }, ' hi ', { k: 'constructor' }], ['é🐧']], Unused: [[], []] };
+  const raw = { sets: { all: { look: 'my:Mine', f: { lang: ['English', 'Klingon'], words: ['cam'] }, rules: { hide: ['w:x', 'toString', 'g:5'] }, off: ['id1'], link: 'https://secret' }, anime: { look: 'Fire' } }, mine };
+  const code = Looks.pack(raw);
+  assert.match(code, /^HS1-/);
+  assert.doesNotMatch(Buffer.from(code.slice(4), 'base64').toString(), /secret|id1|Unused/);
+  const got = Looks.unpack(` ${code}\n`, { mine: { Mine: [[], ['other']] } });
+  assert.deepEqual([got.sets.all.look, got.sets.all.f.lang, got.sets.all.rules.hide, got.sets.anime.look, got.sets.movie], ['my:Mine 2', ['English'], ['w:x', 'g:5'], 'Fire', null]);
+  assert.deepEqual(got.mine, { Mine: [[], ['other']], 'Mine 2': [[{ k: 'res', c: 'gold', v: 'x' }, ' hi '], ['é🐧']] });
+  for (const bad of ['', 'HS1-', 'HS1-abc', 'https://x', btoa('{}')]) assert.throws(() => Looks.unpack(bad, {}), /doesn’t work/);
+});

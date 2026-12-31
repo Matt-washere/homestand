@@ -1,5 +1,6 @@
-Fixed: movies and shows with a single sound track could play without sound
-The small player can be dragged anywhere in the window, and stays where you put it
-Anime from add-ons: "Show dub markers" on a show's page marks the episodes that are out with English sound
-Shows you're in the middle of count new episodes on their card in Continue watching, until you open them
-Fixed: the window could stay empty when Windows couldn't read the saved sign-ins
+New in Settings: Sources. Choose which of your add-ons' sources are listed: by language, quality, size, or any word, with cam recordings left out and English dubs first if you like
+Twelve ready-made looks for sources, with colored labels for 4K, HDR and dubs, or make your own by dragging blocks
+A small marker on each source shows which add-on found it, and another can show the site
+Movies, TV shows and anime can each have their own setup, and each add-on can keep its own look
+Share a setup with a friend, or send it to your TV, with a code
+Nothing changes until you choose something in Settings, Sources

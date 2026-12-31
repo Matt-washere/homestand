@@ -1214,8 +1214,9 @@ const App = (() => {
     name.input.focus();
   }
 
+  const Sources = makeLooks({ state: () => S, save: (p) => Settings.save(p), phoneSetup: () => Settings.phoneSetup() });
   const Addons = makeAddons({
-    view, call, go, finder, Profiles, Orders: () => Orders, Services: () => Services, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, heroIs, recCard, mix, extra: () => Now?.pickButton(),
+    Sources, view, call, go, finder, Profiles, Orders: () => Orders, Services: () => Services, sheet, openSheet, apply: (b) => apply(b), remember, last, row, contCard, posterCard: posterCard1, hero, heroIs, recCard, mix, extra: () => Now?.pickButton(),
     state: () => S, setRefresh: (f) => { refreshPage = f; }, onLeave: (f) => cleanup.push(f)
   });
   const More = makeMore({ view, Addons: () => Addons, posterCard: posterCard1, tagged, details: (...a) => details(...a), onLeave: (f) => cleanup.push(f) });
@@ -1233,7 +1234,7 @@ const App = (() => {
     Player.restyle(S.settings);
   }
   const Settings = makeSettings({
-    view, call, go, Addons, Profiles, openSheet, sheet, remember, last, apply, navOrder, saveNav, areaText, areaSheet, editSource, LABEL, KIDS, child, loose, styled,
+    Sources, view, call, go, Addons, Profiles, openSheet, sheet, remember, last, apply, navOrder, saveNav, areaText, areaSheet, editSource, LABEL, KIDS, child, loose, styled,
     state: () => S, setRefresh: (f) => { refreshPage = f; }
   });
   const ZOOMS = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75];

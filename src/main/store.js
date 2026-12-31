@@ -43,6 +43,7 @@ const DEFAULTS = {
   updates: true,         // look for new versions by itself, and offer them
   liveRewind: true,      // PC: keep the last half hour of a live channel on disk, to pause and rewind it (rewind.js)
   sourceOrder: 'best',   // how an add-on's sources are listed: 'best' picture first, 'easy' to play first (rank.js), or 'addon', its own order
+  srcSetup: {},          // which of an add-on's sources are listed and how they look (renderer/looks.js); empty: as the add-on sends them
   sharePicks: null,      // keep the source last played for each title on a private Trakt list: true, false, or null: only if there is one
   peeks: true,           // PC: small pictures over the position bar
   tryNext: true,         // an add-on's source that won't open: go on to another one by itself

@@ -24,6 +24,7 @@ For Windows and Android TV. Bring your own playlist, your own add-ons, or both.
 
 - **Continue watching** remembers your place, and tells you when a new episode is out
 - **Pick your source,** and Homestand remembers it. If one won't open, it tries another
+- **List sources your way:** filter by language, quality or size, and choose or make a look for them
 - **Works with debrid,** through add-ons that support it and your own account
 - **Your own Jellyfin or Plex server** works too
 - **Release schedules** with a countdown to the next episode

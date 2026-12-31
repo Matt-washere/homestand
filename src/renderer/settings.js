@@ -219,10 +219,10 @@ const makeSettings = (x) => {
     const say = h('p.say', { role: 'status' });
     let got = false;
     x.sheet.addEventListener('close', () => { api.call('share:stop'); if (got) location.reload(); }, { once: true });
-    x.openSheet(h('h2', null, 'Set up from your phone'), h('div.import', null, h('p.dim', null, 'On a phone or computer on the same Wi-Fi as this TV, open this page. Paste your playlist link or server login, and any add-on links, then send them here.'),
+    x.openSheet(h('h2', null, 'Set up from your phone'), h('div.import', null, h('p.dim', null, 'On a phone or computer on the same Wi-Fi as this TV, open this page. Paste your playlist link or server login, any add-on links, or the code of a Sources setup, then send them here.'),
         h('div.linkcode', null, h('img', { src: r.qr, alt: 'QR code for the setup page' }), h('div', null, h('b.addr', null, r.url.slice(7, r.url.lastIndexOf('/') + 1), h('wbr'), r.url.slice(r.url.lastIndexOf('/') + 1)), h('small', null, 'Scan with a phone’s camera, or type this address into a web browser.'))),
         say, h('button.btn.primary', { onclick: () => x.sheet.close() }, 'Done')));
-    phoneSetup.said = (m) => { got = true; say.textContent = `Added ${[m.playlists && 'your playlist', m.addons && many(m.addons, 'add-on'), m.trakt && 'your Trakt Client ID'].filter(Boolean).join(' and ')}. Send more, or press Done to start.`; };
+    phoneSetup.said = (m) => { got = true; say.textContent = `Added ${[m.playlists && 'your playlist', m.addons && many(m.addons, 'add-on'), m.trakt && 'your Trakt Client ID', m.sources && 'your Sources setup'].filter(Boolean).join(' and ')}. Send more, or press Done to start.`; };
   }
   if (TV) api.on('share', (m) => { if (m.setup) phoneSetup.said?.(m.setup); else if (m.restored) restored(m.restored); else if (m.over) x.sheet.close(); });
 
@@ -246,11 +246,13 @@ const makeSettings = (x) => {
         h('div.set', null, label('What goes out', `Homestand contacts your TV provider, ESPN for scores, the add-ons you install, and public movie databases for artwork.${TV || S().updates ? ' It asks GitHub whether there’s a newer version.' : ''}`)))];
   }
   const SECTIONS = [
-    ['Preferences', [['look', 'grid', 'Interface', look], ['content', 'movies', 'Movies and add-ons', content], ['player', 'play', 'Player', player], ['backup', 'lib', 'Profiles and backup', backup]]],
+    ['Preferences', [['look', 'grid', 'Interface', look], ['content', 'movies', 'Movies and add-ons', content], ['sources', 'sources', 'Sources', x.Sources.page], ['player', 'play', 'Player', player], ['backup', 'lib', 'Profiles and backup', backup]]],
     ['Live TV', [['lists', 'live', 'Playlists and channels', lists], ['leagues', 'sports', 'Sports', leagues]]],
     ['Help', [...(TV ? [] : [['keys', 'keys', 'Shortcuts', keys]]), ['about', 'info', 'About', about]]]
   ];
   const flat = SECTIONS.flatMap(([, l]) => l);
+  // The Sources page is one piece, so a search finds the way to it.
+  const found = () => card('Sources', h('div.set', null, label('Which sources are listed, and how they look', 'Filter by language, quality, size, release type or any word. Dubs first, cam recordings left out, colored labels, markers for add-ons and sites, and setups for movies, TV shows and anime.'), h('button.btn', { onclick: () => go('settings', 'sources') }, 'Open Sources')));
 
   // ---- Trakt: what's watched, kept in step with other devices and Stremio ----
   // On a TV only in the private build that has it switched on.
@@ -326,7 +328,7 @@ const makeSettings = (x) => {
       if (q) {
         // Draw everything, then keep the rows that mention what was typed.
         const words = q.split(/\s+/);
-        kids = flat.flatMap(([, , , make]) => make()).filter((g) => {
+        kids = flat.flatMap(([id, , , make]) => (id === 'sources' ? [found()] : make())).filter((g) => {
           if (words.every((w) => (g.querySelector('h2')?.textContent || '').toLowerCase().includes(w))) return true;
           let n = 0;
           for (const r of g.querySelectorAll('.set, .addform, .subprev')) { if (words.every((w) => r.textContent.toLowerCase().includes(w))) n++; else r.remove(); }
@@ -340,7 +342,7 @@ const makeSettings = (x) => {
     view.replaceChildren(h('div.settings2', null, h('aside.sside', null, find, menu), body));
     draw(true);
     // Redrawing would wipe a link that's being typed, or close a menu that's open.
-    x.setRefresh(() => { if (!document.getElementById('sheet').open && !view.querySelector('.addform textarea')?.value && !body.contains(document.activeElement)) draw(); });
+    x.setRefresh(() => { if ((at !== 'sources' || q) && !document.getElementById('sheet').open && !view.querySelector('.addform textarea')?.value && !body.contains(document.activeElement)) draw(); });
   }
   return { page, save, phoneSetup };
 };

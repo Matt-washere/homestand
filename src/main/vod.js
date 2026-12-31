@@ -330,10 +330,16 @@ const offers = async (q) => (await streams(q)).map((x) => { const { s } = found.
 // For the viewer to choose from, best first unless they'd rather have each add-on's own order.
 async function ranked(q) {
   const order = store.load().sourceOrder;
-  if (order === 'addon') return streams(q);
-  return require('./rank')[order === 'easy' ? 'easy' : 'best'](await offers(q), hoursOf(q.ref)).map(({ file, size, ...x }) => x);
+  const l = await offers(q); // with file names and sizes, which looks.js reads as well
+  return order === 'addon' ? l : require('./rank')[order === 'easy' ? 'easy' : 'best'](l, hoursOf(q.ref));
 }
 const hoursOf = (ref) => (ref.runtime > 10 ? ref.runtime / 60 : ref.kind === 'movie' ? 2 : 0.8);
+// Choosing without the viewer keeps to what they've chosen to see (Settings, Sources), unless that leaves nothing.
+function wanted(ref, l) {
+  const looks = require('../renderer/looks');
+  const t = store.getState().titles[ref.show || ref.id];
+  return looks.allowed(l, store.load().srcSetup, looks.kindOf(ref, t && t.anime));
+}
 // For a TV that can't keep up with what's playing (target): another copy from the same add-on. The list it already gave is
 // used, so nothing is opened here. { n, name, bytes, from: the one playing, to go back to }
 async function lighter(ref, target, down) {
@@ -342,7 +348,7 @@ async function lighter(ref, target, down) {
   const hit = match(all, target.pick, ref.id);
   const now = hit && all.find((x) => x.n === hit.n);
   if (!now) return null;
-  const r = require('./rank').lighter(all, now, hoursOf(ref), target.video && target.video.size, down);
+  const r = require('./rank').lighter([now, ...wanted(ref, all.filter((x) => x !== now))], now, hoursOf(ref), target.video && target.video.size, down);
   return r && { n: r.x.n, tier: r.tier, bytes: r.bytes, from: { n: now.n, tier: require('./rank').facts(now).tier, bytes: (target.video && target.video.size) || require('./rank').facts(now).bytes } };
 }
 
@@ -423,7 +429,9 @@ async function another(ref, tried) {
   const ids = [...new Set([was[was.length - 1].addon, ...addons.able('stream', type, id).map((a) => a.id)])];
   for (const addon of ids) {
     const all = await Promise.race([offers({ addon, ref }).catch(() => []), new Promise((ok) => setTimeout(ok, 12000, []))]);
-    const x = rank.after(all, names, hoursOf(ref));
+    const left = all.filter((y) => !names.has(y.file || y.text || y.name));
+    const some = wanted(ref, left);
+    const x = rank.after(all.filter((y) => some.includes(y) || !left.includes(y)), names, hoursOf(ref)) || rank.after(all, names, hoursOf(ref));
     if (x) { const { tier, bytes } = rank.facts(x, hoursOf(ref)); return { n: x.n, tier, bytes }; }
   }
   return null;
