@@ -873,3 +873,28 @@ test('sources: a code carries choices and looks, nothing else, and bad ones are 
   assert.deepEqual(got.mine, { Mine: [[], ['other']], 'Mine 2': [[{ k: 'res', c: 'gold', v: 'x' }, ' hi '], ['é🐧']] });
   for (const bad of ['', 'HS1-', 'HS1-abc', 'https://x', btoa('{}')]) assert.throws(() => Looks.unpack(bad, {}), /doesn’t work/);
 });
+test('moving a setup to another device: only the code on it works, guessing ends, and nothing readable is sent', async () => {
+  const http = require('http'); const transfer = require('../src/main/transfer'); const store = require('../src/main/store');
+  store.save({ sources: [{ id: 'movesrc1', type: 'xtream', name: 'Mine', host: 'http://h.example', username: 'bob', password: 'hunter22' }] });
+  const near = [{ ip: '127.0.0.9', mask: '255.255.255.0' }]; const all = { history: true, prefs: true, links: true };
+  const sent = []; const real = http.request; http.request = (...a) => { const r = real(...a); const end = r.end.bind(r); r.end = (b) => { if (b) sent.push(b); return end(b); }; return r; };
+  let got; const told = []; const go = () => transfer.start({ ip: '127.0.0.1', restore: (d, what) => { got = { d, what }; return { saved: 2 }; }, tell: (m) => told.push(m) });
+  try {
+    let { code } = await go(); assert.match(code, /^001 \d{3} \d{3}$/);
+    const off = code.slice(0, -1) + ((+code.slice(-1) + 1) % 10);
+    await assert.rejects(transfer.send({ code: off, ...all }, near), /isn't right/); assert.ok(!got);
+    await assert.rejects(transfer.send({ code: '123', ...all }, near), /nine digits/);
+    const r = await transfer.send({ code, history: true, prefs: false, links: true }, near);
+    assert.deepEqual(r.done, { saved: 2 }); assert.deepEqual(got.what, { history: true, prefs: false, links: true });
+    assert.ok(got.d.links.sources.some((s) => s.password === 'hunter22')); assert.ok(told[0].done && told[0].from);
+    const { gunzipSync } = require('zlib');
+    for (const b of sent) { assert.ok(!/hunter22|homestand"/.test(b.toString('latin1'))); assert.throws(() => gunzipSync(b)); assert.ok(!b.includes(code.replace(/ /g, '').slice(3))); }
+    await assert.rejects(transfer.send({ code, ...all }, near), /Couldn't find/); // used up
+    got = null; ({ code } = await go()); const bad = code.slice(0, -1) + ((+code.slice(-1) + 1) % 10);
+    for (let i = 0; i < 8; i++) await assert.rejects(transfer.send({ code: bad, ...all }, near), /isn't right/);
+    await assert.rejects(transfer.send({ code, ...all }, near), /too many times/); assert.ok(!got);
+    await new Promise((ok) => real({ host: '127.0.0.1', port: 8766, path: '/transfer' }, (res) => { assert.equal(res.statusCode, 404); res.resume(); ok(); }).end()); // a web page can't talk to it
+  } finally { http.request = real; transfer.stop(); }
+  assert.deepEqual(transfer.places(7, [{ ip: '192.168.1.5', mask: '255.255.255.0' }]), ['192.168.1.7']);
+  assert.deepEqual(transfer.places(7, [{ ip: '10.0.6.5', mask: '255.255.252.0' }]), ['10.0.4.7', '10.0.5.7', '10.0.6.7', '10.0.7.7']);
+});

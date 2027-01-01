@@ -180,8 +180,10 @@ const makeSettings = (x) => {
     const who = S().profiles.list;
     const profile = card(who.length > 1 ? `${who.find((p) => p.id === S().profiles.now)?.name}’s profile` : 'Your profile', line('What’s saved', you), line('Space used', room));
     const sync = traktCard();
-    if (TV) return [people, profile, sync, card('Backup', h('div.set', null, label('Back up or restore', 'Saves your Library, history, likes and settings to a phone or computer, or brings them back. Do this now and then, because a backup is the only copy if this TV is reset.'), h('button.btn.primary', { onclick: phoneSheet }, 'Use phone or computer')))];
-    return [people, profile, sync,
+    const move = card('Another device', h('div.set', null, label('Send this setup to another device', `Copies what’s on this ${HERE} to Homestand on another PC or TV. That one shows a code, and you type it here.`), h('button.btn.primary', { onclick: sendSetup }, 'Send')),
+      h('div.set', null, label('Get a setup from another device', 'Shows a code to type on the one that’s already set up.'), h('button.btn', { onclick: getSetup }, 'Show a code')));
+    if (TV) return [people, profile, sync, move, card('Backup', h('div.set', null, label('Back up or restore', 'Saves your Library, history, likes and settings to a phone or computer, or brings them back. Do this now and then, because a backup is the only copy if this TV is reset.'), h('button.btn.primary', { onclick: phoneSheet }, 'Use phone or computer')))];
+    return [people, profile, sync, move,
       card('Backup', toggle('backupLinks', 'Include playlist logins and add-on links', 'With these, a new computer is ready to go after restoring. Anyone who gets the file could use them, so keep it private.'),
         h('div.set', null, label('Save a backup', 'One file with your Library, history, likes and settings.'), h('button.btn.primary', { onclick: async () => { if (await call('backup:save')) toast('Backup saved'); } }, 'Save')),
         h('div.set', null, h('div', null, h('b', null, 'Automatic backup'), h('small', null, s.backupDir || 'Saves a copy each day you use Homestand and keeps the last 14. Choose a OneDrive folder or another drive, so it survives if this PC doesn’t.'), ran),
@@ -189,10 +191,59 @@ const makeSettings = (x) => {
       card('Restore', h('div.set', null, label('Restore from a backup', 'Works with backups from a PC or a TV. It adds to what’s here and never removes anything.'), h('button.btn', { onclick: restoreSheet }, 'Choose file')))];
   }
   // Everything on screen may have changed, so start the page afresh once they've read the result.
-  function restored(d) {
+  function restored(d, from) {
     const got = [many(d.saved, 'title') + ' added to your Library', `${d.watched.toLocaleString()} watched`, many(d.liked, 'like'), d.playlists && many(d.playlists, 'playlist'), d.addons && many(d.addons, 'add-on')].filter(Boolean);
     x.sheet.addEventListener('close', () => location.reload(), { once: true });
-    x.openSheet(h('h2', null, 'Restored'), h('p', null, `New here: ${got.join(', ')}.`), h('button.btn.primary', { onclick: () => x.sheet.close() }, 'Done'));
+    x.openSheet(h('h2', null, from ? `Copied from ${from}` : 'Restored'), h('p.copied', null, `New here: ${got.join(', ')}.`), h('button.btn.primary', { onclick: () => x.sheet.close() }, 'Done'));
+  }
+  // ---- from one device to another, with a code ----
+  const HERE = TV ? 'TV' : 'PC';
+  // The new one: show the code and wait. What was sent is already in place by the time it says so.
+  async function getSetup() {
+    const body = h('div.import');
+    const begin = async () => {
+      body.replaceChildren(h('div.spin.inline'));
+      try {
+        const { code } = await api.call('transfer:wait');
+        if (!x.sheet.open) { api.call('transfer:stop'); return; }
+        body.replaceChildren(h('p.dim', null, 'On the Homestand that’s already set up, open Settings, then Profiles and backup, choose Send, and type this code.'),
+          h('div.linkcode', null, h('b.code', null, code)), h('p.srcwait', null, h('i.spin.tiny'), 'Waiting for the other device…'),
+          h('p.dim', null, `Both need to be on the same network and up to date.${TV ? '' : ' If Windows asks about network access, choose Allow.'}`), h('button.btn', { onclick: () => x.sheet.close() }, 'Cancel'));
+      } catch (e) { again(e.message); }
+      if (window.TV) window.TV.land?.(body.querySelector('button'));
+    };
+    const again = (why) => { body.replaceChildren(h('p', { role: 'alert' }, why), h('button.btn.primary', { onclick: begin }, 'Show a new code')); if (window.TV) window.TV.land?.(body.querySelector('button')); };
+    getSetup.said = (m) => { getSetup.said = null; if (m.done) restored(m.done, m.from || 'your other device'); else if (body.isConnected) { again(m.over === 'tries' ? 'That code was tried too many times, so it no longer works.' : 'That code ran out.'); getSetup.said = said; } };
+    const { said } = getSetup;
+    x.openSheet(h('h2', null, `Copy a setup to this ${HERE}`), body);
+    x.sheet.addEventListener('close', () => api.call('transfer:stop'), { once: true });
+    await begin();
+  }
+  api.on('transfer', (m) => getSetup.said?.(m));
+  // The one that's set up: type the code, choose what goes.
+  function sendSetup() {
+    const code = h('input.trcode', { type: 'text', inputmode: 'numeric', maxlength: '11', placeholder: '000 000 000', 'aria-label': 'Code on the other device', autocomplete: 'off', spellcheck: 'false' });
+    code.addEventListener('input', () => { const at = code.selectionStart === code.value.length; if (at) code.value = code.value.replace(/\D/g, '').slice(0, 9).replace(/(...)(?=.)/g, '$1 '); });
+    const opt = (name, hint) => { const i = h('input', { type: 'checkbox', checked: true }); return { i, el: h('label.set', null, label(name, hint), i) }; };
+    const links = opt('Playlists and add-ons', 'With their logins, so it’s ready to use. Sent encrypted, straight to the other device.');
+    const history = opt('Library, history and likes', 'For every profile.');
+    const prefs = opt('Settings', 'Replaces the preferences on the other device.');
+    const say = h('p', { role: 'alert' });
+    const b = h('button.btn.primary', null, 'Send');
+    const body = h('form.import', { onsubmit: async (e) => {
+      e.preventDefault();
+      if (b.disabled) return;
+      b.disabled = true;
+      say.className = 'dim';
+      say.textContent = 'Sending…';
+      try {
+        const r = await api.call('transfer:send', { code: code.value, links: links.i.checked, history: history.i.checked, prefs: prefs.i.checked });
+        body.replaceChildren(h('p', null, `Done. ${r.name[0].toUpperCase() + r.name.slice(1)} has your setup now. Nothing changed on this ${HERE}.`), h('p.dim', null, 'Trakt, Jellyfin and Plex need signing in again there.'), h('button.btn.primary', { type: 'button', onclick: () => x.sheet.close() }, 'Done'));
+        if (window.TV) window.TV.land?.(body.querySelector('button'));
+      } catch (err) { say.className = 'bad'; say.textContent = err.message; b.disabled = false; }
+    } }, h('p.dim', null, 'On the new device, choose Copy from another device on its first screen, or Show a code in Settings, Profiles and backup. Then type its code here.'), code, links.el, history.el, prefs.el, say, b);
+    x.openSheet(h('h2', null, 'Send this setup'), body);
+    code.focus();
   }
   async function restoreSheet() {
     const f = await call('backup:open');
@@ -344,5 +395,5 @@ const makeSettings = (x) => {
     // Redrawing would wipe a link that's being typed, or close a menu that's open.
     x.setRefresh(() => { if ((at !== 'sources' || q) && !document.getElementById('sheet').open && !view.querySelector('.addform textarea')?.value && !body.contains(document.activeElement)) draw(); });
   }
-  return { page, save, phoneSetup };
+  return { page, save, phoneSetup, getSetup };
 };

@@ -93,6 +93,7 @@ const App = (() => {
         h('button.btn' + (TV && !has ? '' : '.primary'), { onclick: () => { go('settings', 'lists'); if (!has) editSource(); } }, has ? 'Check playlist settings' : TV ? 'Type it in with the remote' : 'Add playlist'),
         has && h('button.btn', { onclick: () => call('refresh') }, 'Try again'),
         !has && !S.settings.vodMode && h('button.btn', { onclick: () => go('vod') }, 'Set up movies and shows'),
+        !has && h('button.btn', { onclick: () => Settings.getSetup() }, 'Copy from another device'),
         !has && h('button.btn', { onclick: () => go('settings', 'backup') }, 'Restore a backup'))));
     refreshPage = () => go(page);
   }
@@ -1271,7 +1272,7 @@ const App = (() => {
     const t = document.querySelector('.navstatus');
     if (t) t.textContent = d.status.text || '';
     // A TV's phone setup stays open while the playlist loads behind it; the page starts afresh when it closes.
-    if (TV && sheet.open && sheet.querySelector('.linkcode')) return;
+    if (sheet.open && sheet.querySelector(TV ? '.linkcode, .copied' : '.copied')) return; // so does the word that a setup was copied here
     if (!before && had() && view.querySelector('.welcome:not(.choose)')) { go(page); return; }
     if (sig !== JSON.stringify([S.status.loading, S.status.errors, S.status.guideAt, S.status.factsAt, S.counts])) changed();
     else if (!had() && S.status.loading) { const p = document.querySelector('.welcome p'); if (p) p.textContent = S.status.text; }

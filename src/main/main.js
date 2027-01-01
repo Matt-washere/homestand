@@ -34,6 +34,7 @@ const profiles = require('./profiles');
 const servers = require('./servers');
 const importer = require('./importer');
 const backup = require('./backup');
+const transfer = require('./transfer');
 const trakt = require('./trakt');
 const suggest = require('./suggest');
 const skips = require('./skips');
@@ -688,6 +689,10 @@ const handlers = {
     chosen = null;
     return restoreBackup(d, what);
   },
+  // Straight from one device to another, with a code (transfer.js).
+  'transfer:wait': () => transfer.start({ restore: restoreBackup, tell: (m) => send('transfer', m) }),
+  'transfer:stop': () => transfer.stop(),
+  'transfer:send': (what) => transfer.send(what || {}),
   refresh: () => { catalog.refresh(true); },
   fullscreen: (on) => { win.setFullScreen(on === undefined ? !win.isFullScreen() : !!on); },
   pickFfmpeg: async () => {

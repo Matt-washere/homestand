@@ -45,6 +45,17 @@ Homestand reads all this from the text an add-on sends, so it can't show or filt
 
 Homestand plays direct links, which includes the ones add-ons give you through a debrid service. Sign up with the service yourself, then put your account in the add-on's own settings page before copying its link. Homestand has no torrent or Usenet engine, so sources that need one are shown but can't be played. Live channels from add-ons aren't supported.
 
+### Copy a setup to another PC or TV
+
+With Homestand set up on one device, you don't have to do it again on the next one.
+
+1. On the new device, choose **Copy from another device** on the first screen, or go to **Settings → Profiles and backup → Show a code**.
+2. On the one that's set up, go to **Settings → Profiles and backup → Send**, type the code, and choose what to copy.
+
+Playlists, add-ons, Library, history, likes and settings go across. It adds to what's there and removes nothing, except that settings replace the other device's preferences. Trakt, Jellyfin and Plex need signing in again.
+
+Both devices need to be on the same network, with this version or newer. When a PC is the new device, allow Homestand if Windows asks about network access. If it isn't found, another security program may be blocking it: save a backup instead and restore that file.
+
 ### Bring over a Stremio account
 
 Go to **Settings → Movies and add-ons → Import**. You sign in on Stremio's own website with a short code, so Homestand never sees your password. It copies your library, watched episodes, where you stopped, likes and add-ons. It's a one-time copy, not a sync: nothing in your Stremio account changes, and you can run it again later. Only the main profile is copied.
