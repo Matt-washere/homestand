@@ -1,3 +1,3 @@
-Copy a whole setup to another PC or TV with a code: playlists, add-ons, Library, history, likes and settings
-On the new device choose Copy from another device. On the one that's set up, go to Settings, Profiles and backup, Send
-It goes straight from one device to the other over your own network, encrypted. Both need this version
+Sound but no picture in movies and shows? Homestand now notices and switches to its earlier player by itself, at the same spot
+Cinemeta and OpenSubtitles are always included when you use add-ons, whichever add-on you add first
+Copying a setup to another device looks harder for it, and both devices show their address, so it's easier to see why they can't find each other

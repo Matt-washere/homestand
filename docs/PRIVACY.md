@@ -6,7 +6,9 @@ Homestand has no accounts, ads or tracking. Back to the [README](../README.md).
 
 Your playlist and watch history stay on your PC in `%APPDATA%\Homestand`, or on the TV in the app's own storage. On the TV, logins and links aren't encrypted, but other apps can't read them. Xtream logins, playlist links and add-on links in your settings are encrypted for your Windows account. The cached channel list isn't encrypted and can contain your provider's links, so don't share that folder.
 
-**Settings → Profiles and backup** saves your Library, history, likes and settings to one file, by hand or automatically each day, and restores it on another computer. **Send** copies the same things straight to another device on your own network, encrypted with a key made from the code on its screen. Nothing of it passes through the internet. Backups can include your playlist logins and add-on links, which aren't encrypted in the file, so keep it private or leave them out.
+**Settings → Profiles and backup** saves your Library, history, likes and settings to one file, by hand or automatically each day, and restores it on another computer. **Send** copies the same things straight to another device on your own network, encrypted with a key made from the code on its screen. Nothing of it passes through the internet.
+
+When a movie or show starts on Windows, Homestand checks that its picture really shows, by looking at a small copy of the screen until it has seen one. That copy is only in memory, is never saved or sent, and is dropped straight away. Backups can include your playlist logins and add-on links, which aren't encrypted in the file, so keep it private or leave them out.
 
 ## Everything Homestand connects to, and what it sends
 

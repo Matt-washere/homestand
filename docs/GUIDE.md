@@ -54,7 +54,7 @@ With Homestand set up on one device, you don't have to do it again on the next o
 
 Playlists, add-ons, Library, history, likes and settings go across. It adds to what's there and removes nothing, except that settings replace the other device's preferences. Trakt, Jellyfin and Plex need signing in again.
 
-Both devices need to be on the same network, with this version or newer. When a PC is the new device, allow Homestand if Windows asks about network access. If it isn't found, another security program may be blocking it: save a backup instead and restore that file.
+Both devices need to be on the same network, with this version or newer. When a PC is the new device, allow Homestand if Windows asks about network access. If it isn't found, compare the address in the message with the one under the code: if they differ, the two are on different networks. If they match, a VPN, a guest Wi-Fi or a security program may be blocking it.
 
 ### Bring over a Stremio account
 

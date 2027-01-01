@@ -15,7 +15,7 @@ const { isWeb, str, list } = addons;
 
 const KEEP = 14; // automatic copies kept per computer
 // Logins have their own choice; the rest only makes sense on the device it was set on.
-const NOT_PREFS = ['view', 'sources', 'addons', 'trakt', 'trakts', 'profiles', 'profile', 'servers', 'ffmpegDir', 'hdr', 'backupDir', 'backupLinks', 'guideBackup', 'downloadDir', 'smallBox'];
+const NOT_PREFS = ['view', 'sources', 'addons', 'starters', 'trakt', 'trakts', 'profiles', 'profile', 'servers', 'ffmpegDir', 'hdr', 'backupDir', 'backupLinks', 'guideBackup', 'downloadDir', 'smallBox'];
 const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const pairs = (v) => Object.entries(obj(v)).filter(([k]) => k !== '__proto__');
 const num = (v) => (Number.isFinite(+v) ? +v : 0);

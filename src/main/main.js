@@ -239,10 +239,12 @@ function validateSource(inp) {
   return s;
 }
 
+const starters = () => { if (store.load().vodMode === 'addons') addons.installStarters(true).catch(() => {}); };
 let chosen = null; // the backup being looked at before restoring
 const BACKUPS = [{ name: 'Homestand backup', extensions: ['json'] }];
 function restoreBackup(data, what) {
   const done = backup.restore(data, what);
+  starters();
   setTimeout(sweepSeen, 3000);
   if (done.playlists) catalog.refresh(false).then(() => catalog.refresh(true));
   catalog.applyArea();
@@ -776,7 +778,7 @@ function createWindow() {
     page.setBackgroundColor('#0a0b0d');
     win.setContentView(page);
     win.webContents = page.webContents;
-    film.setup({ win, page, tell: (d) => send('film', d) });
+    film.setup({ win, page, tell: (d) => { if (d.end === 'blind') store.save({ mpv: false }); send('film', d); } });
     // The page gets to save where a film was before it goes.
     let gone = false;
     win.on('close', (e) => {
@@ -895,6 +897,7 @@ else {
     catalog.init(() => send('status', { status: catalog.status(), counts: catalog.counts() }), media.calm);
     setInterval(() => { if (store.load().sources.length) catalog.refresh(false); backup.autoSave(); }, 30 * 60e3);
     setTimeout(backup.autoSave, 20e3);
+    setTimeout(starters, 8000).unref?.();
     setTimeout(sweepSeen, 20000); // once the playlist has loaded
     setInterval(sweepSeen, 3600e3).unref?.();
   });

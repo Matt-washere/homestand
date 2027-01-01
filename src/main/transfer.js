@@ -80,6 +80,9 @@ function places(last, l) {
   return [...out].sort((x, y) => num(x) - num(y));
 }
 
+// Every address right around this device, on its real networks.
+const around = (l) => [...new Set(l.filter((n) => !VIRTUAL.test(n.name || '') && /^(10|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(n.ip)).slice(0, 2).flatMap(({ ip }) => Array.from({ length: 254 }, (_, i) => `${ip.split('.').slice(0, 3).join('.')}.${i + 1}`).filter((x) => x !== ip)))];
+
 function ask(ip, port, path, body, ms, sock) {
   return new Promise((ok, no) => {
     const r = http.request({ host: ip, port, path, method: body ? 'POST' : 'GET', headers: { ...HEAD, ...(body ? { 'Content-Length': body.length } : {}) }, agent: false }, (res) => {
@@ -170,7 +173,7 @@ async function start({ restore, tell, ip }) {
   my.on('error', () => {});
   server = my;
   timer = setTimeout(() => { if (server === my) { stop(); tell({ over: 'time' }); } }, LASTS);
-  return { code: code.replace(/(...)(?=.)/g, '$1 ') };
+  return { code: code.replace(/(...)(?=.)/g, '$1 '), at };
 }
 
 // ---- the one that's set up: takes the code and sends ----
@@ -182,10 +185,21 @@ async function send({ code, history, prefs, links }, near) {
   const here = near || nets();
   if (!near) { const r = await routed(); if (r && !here.some((n) => n.ip === r)) here.push({ ip: r, mask: '255.255.255.0' }); }
   if (!here.length) throw new Error("This device isn't connected to a network.");
-  const open = (await Promise.all(places(+c.slice(0, 3), here).flatMap((ip) => PORTS.map(async (port) => {
-    try { const r = await ask(ip, port, '/transfer', null, 4000); const v = r.status === 200 && JSON.parse(r.body.toString()).homestand; return v ? { ip, port, v } : null; } catch { return null; }
+  const at = places(+c.slice(0, 3), here);
+  const knock = async (ips, ports, ms) => (await Promise.all(ips.flatMap((ip) => ports.map(async (port) => {
+    try { const r = await ask(ip, port, '/transfer', null, ms); const v = r.status === 200 && JSON.parse(r.body.toString()).homestand; return v ? { ip, port, v } : null; } catch { return null; }
   })))).filter(Boolean);
-  if (!open.length) throw new Error("Couldn't find the other device. Both need to be on the same network, and its code has to be on screen. If that's a PC, allow Homestand when Windows asks.");
+  let open = await knock(at, PORTS, 4000);
+  // A device with a VPN on can take the VPN's address for its own. So then: who else here is showing a code?
+  if (!open.length) {
+    const all = around(here);
+    for (let i = 0; i < all.length && !open.length; i += 64) open = await knock(all.slice(i, i + 64), PORTS.slice(0, 1), 1500);
+  }
+  if (!open.length) {
+    const real = here.filter((n) => !VIRTUAL.test(n.name || ''));
+    const where = places(+c.slice(0, 3), real.length ? real.slice(0, 1) : here.slice(0, 1))[0];
+    throw new Error(`Nothing answered at ${where}. Compare that with the address under the code on the other device. If they differ, the two are on different networks. If they match, something is blocking it: turn off any VPN on both, and check that the Wi-Fi isn't a guest network. If the other device is a PC, allow Homestand when Windows asks.`);
+  }
   if (open.every((o) => o.v !== V)) throw new Error('The other device has a different version of Homestand. Update both and try again.');
   let gone = false;
   for (const o of open.filter((q) => q.v === V)) {
@@ -216,4 +230,4 @@ async function send({ code, history, prefs, links }, near) {
   throw new Error(gone ? 'That code was tried too many times. Get a new one on the other device.' : "That code isn't right. Check the one on the other device.");
 }
 
-module.exports = { start, stop, send, places };
+module.exports = { start, stop, send, places, around };

@@ -76,9 +76,21 @@ function adopt(link, manifest) {
   store.save({ addons: [...added(), { id: crypto.randomBytes(4).toString('hex'), url, manifest: checkManifest(manifest) }] });
   cache.clear();
 }
-async function installStarters() {
-  if (added().length) return;
-  for (const u of STARTERS) await install(u);
+// Put in once for each setup, before whatever else is there, so one that's removed stays away. Without a connection they
+// wait for the next start. gaps: for a setup already in use, only what nothing else there does.
+let putting = null;
+function installStarters(gaps) { return putting || (putting = putIn(gaps).finally(() => { putting = null; })); }
+async function putIn(gaps) {
+  if (store.load().starters) return;
+  const does = (what) => added().some((a) => handles(a.manifest, what, 'movie'));
+  const ids = [];
+  for (const [i, u] of STARTERS.entries()) {
+    const have = () => added().find((a) => a.url === u);
+    if (!have()) { if (gaps && does(i ? 'subtitles' : 'meta')) continue; await install(u); ids.push(have().id); }
+  }
+  const l = added();
+  store.save({ starters: true, ...(ids.length ? { addons: [...ids.map((id) => l.find((a) => a.id === id)).filter(Boolean), ...l.filter((a) => !ids.includes(a.id))] } : {}) });
+  cache.clear();
 }
 function remove(id) { store.save({ addons: added().filter((a) => a.id !== id) }); cache.clear(); }
 function move(id, by) {

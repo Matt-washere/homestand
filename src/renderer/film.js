@@ -2,7 +2,7 @@
 // The player's side of a film that mpv plays (see src/main/film.js). To the player it's a remote, the way another device
 // in the house is: it answers for the video element, and nothing is loaded into the page.
 // o: { sp, video, root, full(): it fills the window, set(): what sound and picture should be like, cues(): an add-on's
-//      subtitles or null, busy(on, why), playing(), ended(), failed(at) }
+//      subtitles or null, busy(on, why), playing(), ended(), failed(at, blind) }
 function makeFilm(o) {
   const { sp, video, root } = o;
   const words = h('div.cues', { 'aria-hidden': 'true' });
@@ -58,11 +58,11 @@ function makeFilm(o) {
       sync();
     } catch { if (on === c) giveUp(); }
   }
-  function giveUp() {
+  function giveUp(blind) {
     const at = sp.remote ? sp.remote.time() : 0;
     close();
     sp.remote = null;
-    o.failed(at);
+    o.failed(at, blind);
   }
   // Sound, speed and how the picture fills the window: only what changed is passed on.
   function sync() {
@@ -75,6 +75,7 @@ function makeFilm(o) {
     const c = on;
     if (!c || (c.n && d.n !== c.n)) return;
     if (d.started) { c.want = null; c.fresh = true; if (!c.shown) { c.shown = true; clearTimeout(c.slow); layout(); o.playing(); } c.gain = 0; gain(); wait(false); return; }
+    if (d.end === 'blind') { giveUp(true); return; } // sound, but nothing on the screen
     if (d.end) {
       const at = c.want ?? c.at;
       // A connection that drops looks like the end, or like an error. Carry on from there, twice in a minute at most.

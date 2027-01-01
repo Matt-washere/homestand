@@ -889,12 +889,27 @@ test('moving a setup to another device: only the code on it works, guessing ends
     assert.ok(got.d.links.sources.some((s) => s.password === 'hunter22')); assert.ok(told[0].done && told[0].from);
     const { gunzipSync } = require('zlib');
     for (const b of sent) { assert.ok(!/hunter22|homestand"/.test(b.toString('latin1'))); assert.throws(() => gunzipSync(b)); assert.ok(!b.includes(code.replace(/ /g, '').slice(3))); }
-    await assert.rejects(transfer.send({ code, ...all }, near), /Couldn't find/); // used up
+    await assert.rejects(transfer.send({ code, ...all }, near), /Nothing answered at 127.0.0.1/); // used up
     got = null; ({ code } = await go()); const bad = code.slice(0, -1) + ((+code.slice(-1) + 1) % 10);
     for (let i = 0; i < 8; i++) await assert.rejects(transfer.send({ code: bad, ...all }, near), /isn't right/);
     await assert.rejects(transfer.send({ code, ...all }, near), /too many times/); assert.ok(!got);
     await new Promise((ok) => real({ host: '127.0.0.1', port: 8766, path: '/transfer' }, (res) => { assert.equal(res.statusCode, 404); res.resume(); ok(); }).end()); // a web page can't talk to it
   } finally { http.request = real; transfer.stop(); }
+  { const l = transfer.around([{ name: 'wlan0', ip: '192.168.4.9' }, { name: 'tun0', ip: '10.8.0.2' }, { name: 'x', ip: '8.8.8.8' }]); assert.equal(l.length, 253); assert.ok(l.includes('192.168.4.126') && !l.includes('192.168.4.9')); } // never the VPN's or the internet's
   assert.deepEqual(transfer.places(7, [{ ip: '192.168.1.5', mask: '255.255.255.0' }]), ['192.168.1.7']);
   assert.deepEqual(transfer.places(7, [{ ip: '10.0.6.5', mask: '255.255.252.0' }]), ['10.0.4.7', '10.0.5.7', '10.0.6.7', '10.0.7.7']);
+});
+test('Cinemeta and OpenSubtitles are put in once, whatever was added first, and a removed one stays away', async () => {
+  const addons = require('../src/main/addons'); const store = require('../src/main/store'); const was = store.load(); const keep = { addons: was.addons, starters: was.starters }; const real = global.fetch;
+  const C = 'https://v3-cinemeta.strem.io/manifest.json'; const O = 'https://opensubtitles-v3.strem.io/manifest.json'; let down = false; let asked = 0;
+  const man = (id, ...resources) => ({ id, name: id, version: '1.0.0', types: ['movie', 'series'], resources, catalogs: [] });
+  global.fetch = async (u) => { asked++; if (down) throw new Error('offline'); return new Response(JSON.stringify(String(u) === C ? man('cine', 'catalog', 'meta') : man('subs', 'subtitles')), { headers: { 'content-type': 'application/json' } }); };
+  const urls = () => store.load().addons.map((a) => a.url); const mine = (...r) => ({ id: 'aaaa1111', url: 'https://x.example/manifest.json', manifest: man('mine', ...r) });
+  try {
+    store.save({ starters: false, addons: [mine('stream')] }); down = true; await assert.rejects(addons.installStarters()); assert.ok(!store.load().starters); // tried again later
+    down = false; await Promise.all([addons.installStarters(), addons.installStarters(true)]); assert.deepEqual(urls(), [C, O, 'https://x.example/manifest.json']); // nothing doubles
+    addons.remove(store.load().addons[0].id); await addons.installStarters(); assert.deepEqual(urls(), [O, 'https://x.example/manifest.json']);
+    store.save({ starters: false, addons: [mine('stream', 'meta')] }); await addons.installStarters(true); assert.deepEqual(urls(), [O, 'https://x.example/manifest.json']); // someone who uses another for details keeps it that way
+    asked = 0; await addons.installStarters(true); assert.equal(asked, 0);
+  } finally { global.fetch = real; store.save(keep); }
 });

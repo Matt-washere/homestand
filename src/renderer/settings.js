@@ -93,7 +93,7 @@ const makeSettings = (x) => {
     const colour = (key, name, off) => row(name, '', h('div.row', null, off && h('button.btn', { type: 'button', onclick: async (e) => { e.preventDefault(); await save({ [key]: '' }); paint(); draw(); } }, s[key] ? 'Turn off' : 'Off'),
       h('input', { type: 'color', value: s[key] || '#000000', 'aria-label': name, oninput: debounce(async (e) => { await save({ [key]: e.target.value }); paint(); }, 120) })));
     // The other way round in Settings: turned on, the page's own player is used.
-    const earlier = row('Use the earlier player', 'Only if movies or shows don’t play right. Counts from the next one you open.', h('input', { type: 'checkbox', checked: s.mpv === false, onchange: (e) => save({ mpv: !e.target.checked }) }));
+    const earlier = row('Use the earlier player', 'Only if movies or shows don’t play right. Turns on by itself when there’s sound but no picture. Counts from the next one you open.', h('input', { type: 'checkbox', checked: s.mpv === false, onchange: (e) => save({ mpv: !e.target.checked }) }));
     const more = [
       fold('Trailers', 'Volume, and dubbed ones for anime',
         percent('trailerVol', 'Trailer volume', 'For trailers that start by themselves with sound.'),
@@ -204,11 +204,11 @@ const makeSettings = (x) => {
     const begin = async () => {
       body.replaceChildren(h('div.spin.inline'));
       try {
-        const { code } = await api.call('transfer:wait');
+        const { code, at } = await api.call('transfer:wait');
         if (!x.sheet.open) { api.call('transfer:stop'); return; }
         body.replaceChildren(h('p.dim', null, 'On the Homestand that’s already set up, open Settings, then Profiles and backup, choose Send, and type this code.'),
           h('div.linkcode', null, h('b.code', null, code)), h('p.srcwait', null, h('i.spin.tiny'), 'Waiting for the other device…'),
-          h('p.dim', null, `Both need to be on the same network and up to date.${TV ? '' : ' If Windows asks about network access, choose Allow.'}`), h('button.btn', { onclick: () => x.sheet.close() }, 'Cancel'));
+          h('p.dim', null, `This ${HERE} is at ${at}. Both need to be on the same network and up to date, with any VPN off.${TV ? '' : ' If Windows asks about network access, choose Allow.'}`), h('button.btn', { onclick: () => x.sheet.close() }, 'Cancel'));
       } catch (e) { again(e.message); }
       if (window.TV) window.TV.land?.(body.querySelector('button'));
     };

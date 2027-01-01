@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const DEFAULTS = {
   sources: [],
   addons: [],            // [{ id, url, manifest }]
+  starters: false,       // whether Cinemeta and OpenSubtitles were put in (addons.js)
   servers: [],           // their own Jellyfin and Plex servers (servers.js)
   vodMode: '',           // where movies and shows come from: 'playlist' or 'addons'; empty until chosen
   fetchInfo: true,       // look up descriptions/artwork when the playlist has none

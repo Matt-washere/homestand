@@ -10,7 +10,7 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { BaseWindow, View, app, screen } = require('electron');
+const { BaseWindow, View, app, screen, desktopCapturer, nativeImage } = require('electron');
 
 const exe = () => [path.join(process.resourcesPath || '', 'mpv', 'mpv.exe'), path.join(__dirname, '..', '..', 'vendor', 'mpv', 'mpv.exe')].find((f) => fs.existsSync(f)) || '';
 const WATCH = ['time-pos', 'core-idle', 'demuxer-cache-duration', 'demuxer-cache-idle', 'seeking', 'paused-for-cache', 'sub-text/ass'];
@@ -186,7 +186,7 @@ function hear(c, m) {
     const often = m.name === 'time-pos' || m.name === 'demuxer-cache-duration';
     if (!often) report(c); else if (!c.t) c.t = setTimeout(() => report(c), 250);
   } else if (m.event === 'file-loaded') loaded(c);
-  else if (m.event === 'playback-restart') { c.now['time-pos'] = undefined; ask(c, 'get_property', 'time-pos').then((t) => { if (c !== cur) return; if (typeof t === 'number') c.now['time-pos'] = t; tell({ n: c.id, started: true }); report(c); }); }
+  else if (m.event === 'playback-restart') { c.now['time-pos'] = undefined; ask(c, 'get_property', 'time-pos').then((t) => { if (c !== cur) return; if (typeof t === 'number') c.now['time-pos'] = t; tell({ n: c.id, started: true }); report(c); c.eye?.(); }); }
   else if (m.event === 'end-file' && (m.reason === 'eof' || m.reason === 'error')) tell({ n: c.id, end: m.reason });
 }
 function report(c) {
@@ -227,10 +227,82 @@ const link = (name, c) => new Promise((ok, bad) => {
   go();
 });
 
+// ---- is there a picture? ----
+// On some PCs mpv plays the sound and nothing shows: its output doesn't start, or Windows doesn't put the windows together
+// right. So, until a picture has been seen once, a small copy of the screen is looked at, here and nowhere else. If the
+// middle of the film is black there while the film itself isn't, twice, the page's own player takes over.
+let seen = false;
+const PART = { x: 0.1, y: 0.25, w: 0.8, h: 0.45 }; // away from the controls and subtitles
+// The share of points brighter than this, in the middle of a picture (or in all of it)
+function bright(img, over, part = PART) {
+  const { width: w, height: h } = img.getSize();
+  if (!w || !h) return -1;
+  const b = img.toBitmap();
+  let n = 0;
+  let all = 0;
+  for (let y = Math.floor(h * part.y); y < h * (part.y + part.h); y++) for (let x = Math.floor(w * part.x); x < w * (part.x + part.w); x++) {
+    const i = (y * w + x) * 4;
+    all++;
+    if (Math.max(b[i], b[i + 1], b[i + 2]) > over) n++;
+  }
+  return all ? n / all : -1;
+}
+async function shot() {
+  const d = screen.getDisplayMatching(win.getBounds());
+  const l = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 480, height: Math.round(480 * d.size.height / d.size.width) } });
+  const s = l.find((q) => q.display_id === String(d.id)) || (l.length === 1 ? l[0] : null);
+  return s && !s.thumbnail.isEmpty() ? { img: s.thumbnail, d } : null;
+}
+// The film on the screen: true when something shows, false when it's black, null when there's no telling.
+async function shows() {
+  const s = await shot();
+  if (!s || !alive(stage) || !stage.isVisible()) return null;
+  const b = stage.getBounds();
+  const k = s.img.getSize().width / s.d.bounds.width;
+  const r = { x: Math.round((b.x - s.d.bounds.x) * k), y: Math.round((b.y - s.d.bounds.y) * k), width: Math.round(b.width * k), height: Math.round(b.height * k) };
+  const { width, height } = s.img.getSize();
+  if (r.x < -2 || r.y < -2 || r.x + r.width > width + 2 || r.y + r.height > height + 2 || r.width < 40) return null; // partly off this screen
+  const x = Math.max(0, r.x);
+  const y = Math.max(0, r.y);
+  return bright(s.img.crop({ x, y, width: Math.min(r.width, width - x), height: Math.min(r.height, height - y) }), 24) > 0.002;
+}
+// The same moment as mpv has it.
+async function inFilm(c) {
+  const f = path.join(app.getPath('temp'), `homestand-${crypto.randomBytes(6).toString('hex')}.jpg`);
+  try {
+    if (await ask(c, 'screenshot-to-file', f, 'video') === null) return false;
+    const img = nativeImage.createFromPath(f);
+    return !img.isEmpty() && bright(img.resize({ width: 320 }), 48) > 0.08;
+  } finally { fs.rm(f, { force: true }, () => {}); }
+}
+async function look(c, can) {
+  let bad = 0;
+  for (const wait of [2500, 1500, 2000, 4000, 6000, 10000, 20000, 40000, 60000]) {
+    await new Promise((ok) => setTimeout(ok, bad ? 1200 : wait));
+    if (c !== cur || seen) return;
+    if (c.now['core-idle'] !== false || !spot || !alive(win) || win.isMinimized() || !(process.env.HOMESTAND_HIDDEN || win.isFocused() || layer.isFocused())) continue; // paused, loading, hidden, or maybe under another program
+    try {
+      const made = await ask(c, 'get_property', 'vo-configured');
+      const vid = (c.tracks || []).some((t) => t.type === 'video' && !t.image);
+      let no = vid && made === false;
+      if (!no && can) {
+        const s = await shows();
+        if (s) { seen = true; return; }
+        no = s === false && await inFilm(c) && await shows() === false;
+      }
+      if (c !== cur) return;
+      bad = no ? bad + 1 : 0;
+      if (bad >= 2) { tell({ n: c.id, end: 'blind' }); return; }
+    } catch { return; }
+  }
+}
+
 let count = 0;
 // o: { url, userAgent, headers, web, start, audio, sub, paused, hdr, room (MB), set: properties to begin with }
 async function open(o) {
   close();
+  // A copy of the screen has to work before one that's black can mean anything.
+  const can = seen ? null : shot().then((s) => !!s && bright(s.img, 24, { x: 0, y: 0, w: 1, h: 1 }) > 0.005, () => false);
   windows();
   const c = cur = { id: ++count, n: 0, asked: new Map(), now: {}, tracks: null, url: o.url, want: { audio: o.audio, sub: o.sub }, buf: '' };
   const name = `\\\\.\\pipe\\homestand-${crypto.randomBytes(8).toString('hex')}`;
@@ -261,6 +333,7 @@ async function open(o) {
   ask(c, 'set_property', 'pause', !!o.paused);
   ask(c, 'set_property', 'start', String(o.start || 0));
   ask(c, 'loadfile', o.url);
+  if (can) c.eye = async () => { c.eye = null; look(c, await can); };
   return c.id;
 }
 // what a boost above 100% goes through; changing its number doesn't interrupt anything

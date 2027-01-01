@@ -154,7 +154,10 @@ const Player = (() => {
     busy: (b, why) => waiting.busy(b, why),
     playing: () => { err.hidden = true; waiting.busy(false); },
     ended: () => over(),
-    failed: (at) => { if (now?.info) { now.info.film = false; inPage(now.info, at); } }
+    failed: (at, blind) => {
+      if (blind) { App.settings.mpv = false; toast('The picture didn’t show, so Homestand switched to its earlier player. You can change that in Settings, Player, Advanced.'); }
+      if (now?.info) { now.info.film = false; inPage(now.info, at); }
+    }
   });
   const cut = (v, c) => { const even = (n) => Math.round(n / 2) * 2; return `${even(v.w * c.w)}x${even(v.h * c.h)}+${even(v.w * c.l)}+${even(v.h * c.t)}`; };
   // The page's own player, for what mpv doesn't play.
